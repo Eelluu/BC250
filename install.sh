@@ -644,6 +644,47 @@ env_key_set() {
     fi
 }
 
+# Ask which language the BOT speaks (the installer itself stays in English) and
+# store it as BOT_LANG. English is the default, so an unattended install is
+# deterministic instead of inheriting the caller's locale.
+ask_bot_language() {
+    local current default code
+    current=$(env_get BOT_LANG)
+    default="${current:-en}"
+    [[ "$default" =~ ^(en|de|es|fr)$ ]] || default=en
+
+    if [[ -t 0 ]]; then
+        echo ""
+        log_info "Bot language (installer stays in English):"
+        echo "    [1] English (en)"
+        echo "    [2] Deutsch (de)"
+        echo "    [3] Español (es)"
+        echo "    [4] Français (fr)"
+        prompt_input "  Choice [${default}]: " code
+        code="${code:-$default}"
+        case "$code" in
+            1|en|EN|english)          code=en;;
+            2|de|DE|deutsch|german)   code=de;;
+            3|es|ES|español|spanish)  code=es;;
+            4|fr|FR|français|french)  code=fr;;
+            *)
+                log_warn "Unknown language '${code}' - using English."
+                code=en
+                ;;
+        esac
+    else
+        code="$default"
+    fi
+
+    mkdir -p "${NETSCAN_DIR}"
+    if [[ ! -f "${NETSCAN_DIR}/.env" ]]; then
+        : > "${NETSCAN_DIR}/.env"
+        chmod 600 "${NETSCAN_DIR}/.env"
+    fi
+    env_key_set BOT_LANG "$code"
+    log_ok "Bot language: ${code}"
+}
+
 # Merge a freshly rendered .env template into the existing file instead of
 # replacing it. A key that already holds a non-empty value keeps it — the Discord
 # token above all, so re-running the installer to change a model does not mean
@@ -843,6 +884,9 @@ EOF
         "${DATA_DIR}/apps" "${DATA_DIR}/saas" "${DATA_DIR}/system" \
         "${DATA_DIR}/leaks" "${DATA_DIR}/market" "${DATA_DIR}/think" \
         "${DATA_DIR}/web" "${DATA_DIR}/research"
+
+    # ── 2.5 Bot language (en|de|es|fr) ──
+    ask_bot_language
 
     # ── 3. Python venv ──
     if [[ ! -d "${VENV_DIR}" ]]; then
@@ -1890,6 +1934,9 @@ cmd_configure() {
     # ── 1. Ensure directories exist ──
     mkdir -p "${NETSCAN_DIR}" "${DATA_DIR}" "${MODELS_DIR}"
 
+    # ── 1.5 Bot language (en|de|es|fr) ──
+    ask_bot_language
+
     # ── 2. Discord .env ──
     log_info "--- Discord Bot Configuration ---"
     log_info "Create your bot at: https://discord.com/developers/applications"
@@ -2573,6 +2620,12 @@ cmd_sync() {
     log_info "Copying Python/shell scripts (code only — user data like profile.json is preserved)..."
     cp "${SCRIPT_DIR}"/netscan/*.py "${NETSCAN_DIR}/" 2>/dev/null || true
     cp "${SCRIPT_DIR}"/netscan/*.sh "${NETSCAN_DIR}/" 2>/dev/null || true
+    # Language catalogs live in a subdirectory; *.py alone would leave the bot
+    # with an empty catalog (every message would fall back to the key name).
+    if [[ -d "${SCRIPT_DIR}/netscan/locales" ]]; then
+        mkdir -p "${NETSCAN_DIR}/locales"
+        cp "${SCRIPT_DIR}"/netscan/locales/*.json "${NETSCAN_DIR}/locales/" 2>/dev/null || true
+    fi
     chmod +x "${NETSCAN_DIR}"/*.py "${NETSCAN_DIR}"/*.sh 2>/dev/null || true
     log_ok "Scripts copied to ${NETSCAN_DIR}"
 
@@ -2679,6 +2732,7 @@ Examples:
 Features:
   🧠 LLM:        Gemma 4 12B (multimodal: text + vision + audio + PDF) + MTP / DFlash speculative decoding
   🚀 PreonStar:  Optional native Vulkan engine for Qwen4-35B-A3B BCQ (150K ctx + MTP, ~1.2K t/s prefill)
+  🌍 Languages:  Bot UI + reports in en / de / es / fr (BOT_LANG; installer stays English)
   🎨 Images:      Qwen-Image 2.1 + HiDream-O1 + FLUX (via stable-diffusion.cpp)
   🎬 Video:       WAN 2.1 T2V (via stable-diffusion.cpp)
   📄 PDF:         Text extraction (poppler-utils / poppler) + OCR via Gemma 4 vision

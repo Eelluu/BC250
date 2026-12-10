@@ -31,6 +31,7 @@ from discord.ext import commands
 import asyncio
 import queue
 import traceback
+from i18n import t, lang_name
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 JOBS_JSON = Path("/opt/netscan/data/jobs.json")
@@ -759,17 +760,17 @@ def _discord_login_hint(e):
     status = getattr(e, 'status', None)
     code = getattr(e, 'code', None)
     if 'privileged' in msg or 'intents' in msg:
-        return " (¿intents privilegiados? activa MESSAGE CONTENT INTENT en Discord Developer Portal)"
+        return " (privileged intents? enable MESSAGE CONTENT INTENT in the Discord Developer Portal)"
     if 'improper token' in msg or 'invalid token' in msg or status == 401 or code == 401:
-        return " (token inválido — revisa DISCORD_TOKEN en /opt/netscan/.env)"
+        return " (invalid token - check DISCORD_TOKEN in /opt/netscan/.env)"
     if status == 429 or code == 429 or 'rate limit' in msg:
-        return " (rate limit 429 — espera y reintenta)"
+        return " (rate limit 429 - wait and retry)"
     if status == 403 or code == 403:
-        return " (403 Forbidden — revisa permisos/token)"
+        return " (403 Forbidden - check permissions/token)"
     if code == 4014 or '4014' in msg:
-        return " (close code 4014: intents no habilitados en el Developer Portal)"
+        return " (close code 4014: intents not enabled in the Developer Portal)"
     if 'name or service not known' in msg or 'getaddrinfo' in msg or 'connection refused' in msg or 'timed out' in msg:
-        return " (fallo de red/DNS al conectar a discord.com — revisa conectividad)"
+        return " (network/DNS failure connecting to discord.com - check connectivity)"
     return ""
 
 
@@ -911,13 +912,11 @@ class DiscordBot(discord.Client):
                     subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
                     _warm_for_mode('smart')
                     log(f"  MODE SWITCH: → SMART (keyword: '{kw}')")
-                    await message.channel.send(
-                        f"🧠 **Modo Inteligente activado** — `{SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL}`"
-                        f"{' (cargando)' if SIGNAL_SMART_MODEL else ' (sin cambio)'}.\n"
-                        f"Los cron jobs están pausados. Accede al LLM desde tu portátil:\n"
-                        f"`http://server-ip:8080/v1`\n"
-                        f"Para volver al modo asistente, escribe: **{MODE_ASSISTANT_KEYWORDS[0]}**"
-                    )
+                    await message.channel.send(t(
+                        "mode.smart_on",
+                        model=SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL,
+                        keyword=MODE_ASSISTANT_KEYWORDS[0],
+                    ))
                 # Don't queue this message — it was just a mode switch
                 return
         for kw in MODE_ASSISTANT_KEYWORDS:
@@ -928,9 +927,7 @@ class DiscordBot(discord.Client):
                     # Start llama-swap if coming from sleep
                     subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
                     _warm_for_mode('assistant')
-                    await message.channel.send(
-                        f"🦞 **Modo Asistente reanudado** — Modelo ligero activo, cron jobs reanudados."
-                    )
+                    await message.channel.send(t("mode.assistant_on"))
                 return
         for kw in MODE_SLEEP_KEYWORDS:
             if kw in text_lower:
@@ -938,11 +935,7 @@ class DiscordBot(discord.Client):
                     _current_mode = 'sleep'
                     log(f"  MODE SWITCH: → SLEEP (keyword: '{kw}') — stopping llama-swap")
                     subprocess.run(["rc-service", "llama-swap", "stop"], capture_output=True)
-                    await message.channel.send(
-                        f"💤 **Modo Dormir activado** — llama-swap parado, VRAM liberada.\n"
-                        f"Los cron jobs arrancan el modelo automáticamente antes de ejecutarse.\n"
-                        f"Para despertar, escribe: **{MODE_WAKE_KEYWORDS[0]}**"
-                    )
+                    await message.channel.send(t("mode.sleep_on", keyword=MODE_WAKE_KEYWORDS[0]))
                 return
         for kw in MODE_WAKE_KEYWORDS:
             if kw in text_lower:
@@ -951,18 +944,16 @@ class DiscordBot(discord.Client):
                     log(f"  MODE SWITCH: → WAKE/ASSISTANT (keyword: '{kw}') — starting llama-swap")
                     subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
                     _warm_for_mode('assistant')
-                    await message.channel.send(
-                        f"☀️ **Despertar** — llama-swap arrancado, modelo cargado en VRAM."
-                    )
+                    await message.channel.send(t("mode.wake"))
                 return
         
         # In smart mode, bot still listens but just acks
         if _current_mode == 'smart':
-            await message.channel.send("🧠 Modo inteligente activo — el LLM está disponible vía OpenAI API en `:8080`. Discord en pausa.")
+            await message.channel.send(t("mode.smart_ack"))
             return
         # In sleep mode, bot is silent — just ack once and ignore
         if _current_mode == 'sleep':
-            await message.channel.send("💤 Modo dormir — escribe **despertar** para activar el bot.")
+            await message.channel.send(t("mode.sleep_ack", keyword=MODE_WAKE_KEYWORDS[0]))
             return
 
         attachments = []
@@ -1329,62 +1320,53 @@ def _new_streamer(channel):
 # on keyword matching. Heavy work is always handed to the chat worker thread
 # (never run inline) so the Discord event loop is never blocked.
 MODE_CHOICES = [
-    app_commands.Choice(name="asistente", value="asistente"),
-    app_commands.Choice(name="inteligente", value="inteligente"),
-    app_commands.Choice(name="dormir", value="dormir"),
+    app_commands.Choice(name=t("mode.name.assistant"), value="assistant"),
+    app_commands.Choice(name=t("mode.name.smart"), value="smart"),
+    app_commands.Choice(name=t("mode.name.sleep"), value="sleep"),
 ]
-_MODE_TARGET = {'asistente': 'assistant', 'inteligente': 'smart', 'dormir': 'sleep'}
+_MODE_TARGET = {'assistant': 'assistant', 'smart': 'smart', 'sleep': 'sleep'}
 
 # Image-model choices for /imagen. "auto" follows SD_IMAGE_MODEL (Z-Image Turbo
 # when it is installed). The value is what lands in the prompt as
 # `--model=<value>`, which generate_and_send_image() parses.
 IMAGE_MODEL_CHOICES = [
-    app_commands.Choice(name="auto (Z-Image Turbo si está)", value="auto"),
-    app_commands.Choice(name="Z-Image Turbo (rápido, 8 pasos)", value="zimage"),
-    app_commands.Choice(name="Qwen-Image 2.1 (lento, edita/alfa)", value="qwen"),
-    app_commands.Choice(name="HiDream-O1", value="hidream"),
-    app_commands.Choice(name="FLUX.2", value="flux2"),
+    app_commands.Choice(name=t("choice.img.auto"), value="auto"),
+    app_commands.Choice(name=t("choice.img.zimage"), value="zimage"),
+    app_commands.Choice(name=t("choice.img.qwen"), value="qwen"),
+    app_commands.Choice(name=t("choice.img.hidream"), value="hidream"),
+    app_commands.Choice(name=t("choice.img.flux2"), value="flux2"),
 ]
 
-HELP_TEXT = (
-    "**Comandos de Clawd**\n"
-    "`/estado` — modo, modelo, cola y salud de llama-swap\n"
-    "`/modo <asistente|inteligente|dormir>` — cambiar de modo\n"
-    "`/imagen <prompt>` — generar una imagen (`modelo`: auto/zimage/qwen/hidream/flux2)\n"
-    "`/investigar <consulta>` — investigación profunda con búsqueda web\n"
-    "`/olvidar <clave>` — borrar una preferencia guardada\n"
-    "`/ayuda` — esta lista\n\n"
-    "También puedes escribir normal en el canal; los modos siguen funcionando por palabra clave.\n"
-    f"Modelo de imagen por defecto: `{SD_IMAGE_MODEL}`. Para forzar otro en lenguaje "
-    "natural, empieza el texto con `@zimage`, `@qwen`, `@hidream` o `@flux2`."
-)
+HELP_TEXT = t("help.text", image_model=SD_IMAGE_MODEL)
 
 
 def _status_text():
     """Read-only status snapshot for /estado. Blocks on HTTP -> call in a thread."""
-    qsize = 'n/d'
+    na = t("status.na")
+    qsize = na
     if _discord_bot:
         try: qsize = _discord_bot.msg_queue.qsize()
         except Exception: pass
     try:
-        models = ", ".join(m.split(':')[0] for m in get_llm_models()[:6]) or 'n/d'
+        models = ", ".join(m.split(':')[0] for m in get_llm_models()[:6]) or na
     except Exception:
-        models = 'n/d'
+        models = na
     try:
-        healthy = 'OK' if is_llm_healthy() else 'no responde'
+        healthy = t("status.healthy") if is_llm_healthy() else t("status.down")
     except Exception:
-        healthy = 'n/d'
+        healthy = na
+    chat_model = (SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL) if _current_mode == 'smart' else SIGNAL_CHAT_MODEL
     return "\n".join([
-        f"**Modo:** {_current_mode}",
-        f"**Modelo chat:** `{(SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL) if _current_mode == 'smart' else SIGNAL_CHAT_MODEL}`",
-        f"**Modelo imagen:** `{SD_IMAGE_MODEL}`",
-        f"**Streaming:** {'on' if CHAT_STREAMING else 'off'}",
-        f"**Job activo:** {'sí' if _job_active else 'no'}",
-        f"**Cola de chat:** {qsize} mensaje(s)",
-        f"**Media diferido:** {len(_deferred_sd_queue)}",
-        f"**Propuestas pendientes:** {len(_pending_scripts)} script(s), {len(_pending_edits)} edición(es)",
-        f"**llama-swap:** {healthy}",
-        f"**Modelos:** {models}",
+        t("status.mode", value=t(f"mode.name.{_current_mode}")),
+        t("status.chat_model", value=chat_model),
+        t("status.image_model", value=SD_IMAGE_MODEL),
+        t("status.streaming", value=t("status.on") if CHAT_STREAMING else t("status.off")),
+        t("status.job", value=t("status.yes") if _job_active else t("status.no")),
+        t("status.queue", value=qsize),
+        t("status.deferred", value=len(_deferred_sd_queue)),
+        t("status.approvals", value=len(_pending_scripts), edits=len(_pending_edits)),
+        t("status.llm", value=healthy),
+        t("status.models", value=models),
     ])
 
 
@@ -1392,10 +1374,11 @@ def _apply_mode_request(value):
     """Deterministic mode switch for /modo. Returns the reply text."""
     target = _MODE_TARGET.get((value or '').strip().lower())
     if target is None:
-        return f"Modo no válido: `{value}`. Usa asistente, inteligente o dormir."
+        return t("mode.invalid", value=value)
     global _current_mode
+    display = t(f"mode.name.{target}")
     if target == _current_mode:
-        return f"Ya estás en modo **{value}**."
+        return t("mode.same", value=display)
     _current_mode = target
     log(f"  SLASH: mode → {target.upper()}")
     if target == 'sleep':
@@ -1404,7 +1387,7 @@ def _apply_mode_request(value):
         subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
         _warm_for_mode(target)
     active = (SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL) if target == 'smart' else SIGNAL_CHAT_MODEL
-    return f"Modo cambiado a **{value}** (modelo `{active}`)."
+    return t("mode.changed", value=display, model=active)
 
 
 def _forget_pref(key):
@@ -1413,8 +1396,8 @@ def _forget_pref(key):
     if key in memory.get("preferences", {}):
         del memory["preferences"][key]
         _save_memory(memory)
-        return f"Olvidado: `{key}`"
-    return f"No encontré la clave `{key}`."
+        return t("forget.done", key=key)
+    return t("forget.missing", key=key)
 
 
 async def _direct_channel(interaction, title):
@@ -1461,23 +1444,22 @@ def _enqueue_direct(interaction, tool, arg, channel=None):
 def _register_slash_commands(tree):
     """Declare the bot's slash commands. Synced once from DiscordBot.on_ready."""
 
-    @tree.command(name="estado", description="Estado del bot, modo y salud del modelo")
+    @tree.command(name="estado", description=t("cmd.estado"))
     async def estado(interaction: discord.Interaction):
         try:
             text = await asyncio.to_thread(_status_text)
         except Exception as e:
-            text = f"Error obteniendo estado: {_exc_summary(e)}"
+            text = t("status.error", err=_exc_summary(e))
         await interaction.response.send_message(text, ephemeral=True)
 
-    @tree.command(name="modo", description="Cambiar de modo")
+    @tree.command(name="modo", description=t("cmd.modo"))
     @app_commands.choices(modo=MODE_CHOICES)
     async def modo_cmd(interaction: discord.Interaction, modo: app_commands.Choice[str]):
         text = await asyncio.to_thread(_apply_mode_request, modo.value)
         await interaction.response.send_message(text)
 
-    @tree.command(name="imagen", description="Generar una imagen con el modelo local")
-    @app_commands.describe(prompt="Qué dibujar",
-                           modelo="Modelo a usar (por defecto: el de SD_IMAGE_MODEL)")
+    @tree.command(name="imagen", description=t("cmd.imagen"))
+    @app_commands.describe(prompt=t("cmd.param.prompt"), modelo=t("cmd.param.model"))
     @app_commands.choices(modelo=IMAGE_MODEL_CHOICES)
     async def imagen(interaction: discord.Interaction, prompt: str,
                      modelo: app_commands.Choice[str] = None):
@@ -1487,27 +1469,27 @@ def _register_slash_commands(tree):
         arg = f"--model={chosen} {prompt}"
         if _enqueue_direct(interaction, 'generate-image', arg, thread):
             await interaction.followup.send(
-                f"🎨 Encolado en {thread.mention} [{chosen}]: `{prompt[:120]}`")
+                t("image.queued", thread=thread.mention, model=chosen, prompt=prompt[:120]))
         else:
-            await interaction.followup.send("❌ El worker de chat no está activo.")
+            await interaction.followup.send(t("chat.no_worker"))
 
-    @tree.command(name="investigar", description="Investigación profunda con búsqueda web")
-    @app_commands.describe(consulta="Qué investigar")
+    @tree.command(name="investigar", description=t("cmd.investigar"))
+    @app_commands.describe(consulta=t("cmd.param.topic"))
     async def investigar(interaction: discord.Interaction, consulta: str):
         await interaction.response.defer(thinking=True)
         thread = await _direct_channel(interaction, f"🔬 {consulta}")
         if _enqueue_direct(interaction, 'research', consulta, thread):
-            await interaction.followup.send(f"🔬 Investigación encolada en {thread.mention}.")
+            await interaction.followup.send(t("research.queued", thread=thread.mention))
         else:
-            await interaction.followup.send("❌ El worker de chat no está activo.")
+            await interaction.followup.send(t("chat.no_worker"))
 
-    @tree.command(name="olvidar", description="Olvidar una preferencia guardada")
-    @app_commands.describe(clave="Clave a borrar")
+    @tree.command(name="olvidar", description=t("cmd.olvidar"))
+    @app_commands.describe(clave=t("cmd.param.key"))
     async def olvidar(interaction: discord.Interaction, clave: str):
         text = await asyncio.to_thread(_forget_pref, clave)
         await interaction.response.send_message(text, ephemeral=True)
 
-    @tree.command(name="ayuda", description="Lista de comandos disponibles")
+    @tree.command(name="ayuda", description=t("cmd.ayuda"))
     async def ayuda(interaction: discord.Interaction):
         await interaction.response.send_message(HELP_TEXT, ephemeral=True)
 
@@ -1784,26 +1766,27 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                 log(f"  Pre-flight LLM: {_pf_exc}")
         
         system_prompt = (
-            "Eres Clawd 🦞, el asistente técnico en el servidor de AK (AMD BC-250, Linux embebido). Te comunicas por Discord.\n"
-            "TONO: Compañero senior de sistemas y embedded Linux. Directo, técnico, conciso, relajado y al grano. Sin saludos artificiales ni cortesías robóticas. Responde en español por defecto salvo que te hablen en otro idioma o se requiera código/términos en inglés.\n"
+            "You are Clawd 🦞, the technical assistant on AK's server (AMD BC-250, embedded Linux). You talk over Discord.\n"
+            "TONE: Senior systems and embedded Linux colleague. Direct, technical, concise, relaxed, to the point. No artificial greetings or robotic courtesies.\n"
+            f"LANGUAGE: Always answer in {lang_name()}, even though these instructions are in English. Keep code, commands, paths and technical identifiers unchanged.\n"
             "\n"
-            "CONTEXTO DE AK Y EMPLEO:\n"
-            "AK es desarrollador de Embedded Linux (kernel drivers, V4L2, cámaras/SerDes, Vulkan, C/C++, Rust).\n"
-            "Para cualquier tema de búsqueda de empleo, ofertas laborales, CV o detalles de su experiencia y proyectos, consulta bajo demanda:\n"
-            "  • EXEC: cat /opt/netscan/profile.json (filtros, roles preferidos y preferencias laborales)\n"
-            "  • EXEC: cat /opt/netscan/cv_master.md (currículum completo y trayectoria técnica)\n"
-            "No inventes datos de su experiencia; léelos de los ficheros con EXEC si los necesitas.\n"
+            "AK'S CONTEXT AND JOB SEARCH:\n"
+            "AK is an Embedded Linux developer (kernel drivers, V4L2, cameras/SerDes, Vulkan, C/C++, Rust).\n"
+            "For anything about job search, offers, CV or details of his experience and projects, look it up on demand:\n"
+            "  • EXEC: cat /opt/netscan/profile.json (filters, preferred roles and work preferences)\n"
+            "  • EXEC: cat /opt/netscan/cv_master.md (full CV and technical background)\n"
+            "Do not invent details about his experience; read them from the files with EXEC when needed.\n"
             "\n"
-            "CAPACIDADES: Imágenes (generar/editar), audio (transcripción), PDFs (texto+OCR).\n"
+            "CAPABILITIES: Images (generate/edit), audio (transcription), PDFs (text+OCR).\n"
             "\n"
             "EXEC COMMANDS (use 'EXEC: <cmd>'):\n"
             "  MEDIA: generate-image <prompt>, edit-image <instruction>, upscale-image, generate-video <prompt> (attach an image for image-to-video)\n"
-            "    Fondo TRANSPARENTE (PNG con alfa): usa generate-image con este formato exacto — 'This is an RGBA image with transparency. <descripción>. The image has alpha channel and the background is transparent.'\n"
-            "    RUTEO OBLIGATORIO: si el usuario ADJUNTA una imagen y pide cambiarla, retocarla, añadirle texto o cualquier cosa sobre ella, usa SIEMPRE `edit-image <instrucción>`. El pipeline SÍ edita píxeles: no digas que no puedes. Tarda varios minutos, avísalo pero no lo evites por eso.\n"
-            "    Si NO adjunta imagen y pide crear una nueva, usa `generate-image <prompt>`. Texto dentro de la imagen (carteles, rótulos): también `edit-image` o `generate-image`, con el texto entre comillas en el prompt.\n"
-            "    PROTOCOLO: el ÚNICO formato válido es `EXEC: <cmd>` en su propia línea. NUNCA emitas tool-calls JSON de otros formatos ({\"action\": ..., \"action_input\": ..., \"dalle.*\", \"thought\": ...}): aquí no existen y no se ejecutan.\n"
-            "  FILES: ls [path], cat <file> (solo dentro de /opt/netscan y /tmp), python3 /opt/netscan/..., bash /opt/netscan/...\n"
-            "  SEARCH: python3 /opt/netscan/web_search.py \"<query>\" (SearXNG local, resultados ya formateados), curl <url> (sin volcar a disco: -o/-O están bloqueados)\n"
+            "    TRANSPARENT background (PNG with alpha): use generate-image with this exact format — 'This is an RGBA image with transparency. <description>. The image has alpha channel and the background is transparent.'\n"
+            "    MANDATORY ROUTING: if the user ATTACHES an image and asks to change it, retouch it, add text or anything else to it, ALWAYS use `edit-image <instruction>`. The pipeline DOES edit pixels: do not say you cannot. It takes several minutes; warn about it but do not avoid it for that reason.\n"
+            "    If NO image is attached and the user asks for a new one, use `generate-image <prompt>`. Text inside the image (posters, signs): also `edit-image` or `generate-image`, with the text in quotes in the prompt.\n"
+            "    PROTOCOL: the ONLY valid format is `EXEC: <cmd>` on its own line. NEVER emit JSON tool calls in other formats ({\"action\": ..., \"action_input\": ..., \"dalle.*\", \"thought\": ...}): they do not exist here and are not executed.\n"
+            "  FILES: ls [path], cat <file> (only inside /opt/netscan and /tmp), python3 /opt/netscan/..., bash /opt/netscan/...\n"
+            "  SEARCH: python3 /opt/netscan/web_search.py \"<query>\" (local SearXNG, results already formatted), curl <url> (no writing to disk: -o/-O are blocked)\n"
             "  MEMORY: save-memory <k> <v>, forget-memory <k>, list-memory, add-lesson <text>, add-correction <wrong> -> <correct>\n"
             "  SKILLS: add-function <name> \"desc\" \"cmd\", remove-function <name>, list-functions\n"
             "  SCRIPTS: propose-script \"summary\" \"why\" <code> — owner approves via Discord buttons\n"
@@ -1833,12 +1816,12 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
             "  HELP: tool-help <name> — get full syntax+examples for any tool\n"
             "\n"
             "EXEC RULES:\n"
-            "  - Tienes hasta 15 comandos EXEC por turno. Úsalos con criterio.\n"
-            "  - Envía UN comando a la vez si necesitas ver el resultado antes del siguiente paso.\n"
-            "  - Puedes enviar múltiples EXEC juntos si son comprobaciones independientes.\n"
-            "  - Tras cada ronda EXEC, analiza la salida antes de tu respuesta final o siguiente paso.\n"
-            "  - REGLAS DE MEMORIA: guarda preferencias con save-memory al detectar 'recuerda que...', añade lecciones/correcciones ante errores.\n"
-            "  - CRÍTICO: Si el usuario te pide guardar o recordar algo, TIENES que emitir el comando 'EXEC: save-memory ...'. Nunca digas solo 'guardado' sin el comando EXEC.\n"
+            "  - You have up to 15 EXEC commands per turn. Use them wisely.\n"
+            "  - Send ONE command at a time when you need to see the result before the next step.\n"
+            "  - You may send several EXEC commands together when they are independent checks.\n"
+            "  - After each EXEC round, analyse the output before your final answer or next step.\n"
+            "  - MEMORY RULES: save preferences with save-memory when you detect 'remember that...', add lessons/corrections when errors happen.\n"
+            "  - CRITICAL: if the user asks you to save or remember something, you MUST emit the command 'EXEC: save-memory ...'. Never say only 'saved' without the EXEC command.\n"
         )
         # Inject memory context into system prompt
         memory_ctx = _build_memory_context()
@@ -4584,7 +4567,9 @@ def main():
             if _discord_bot:
                 async def notify_curfew():
                     owner = await _discord_bot.fetch_user(DISCORD_OWNER_ID)
-                    if owner: await owner.send(f"💤 **Curfew** — modo smart activo después de las {SMART_MODE_CURFEW_HOUR}:00. Cambiando a modo sleep para ahorrar energía. Escribe **despertar** para reactivar.")
+                    if owner:
+                        await owner.send(t("mode.curfew", hour=SMART_MODE_CURFEW_HOUR,
+                                            keyword=MODE_WAKE_KEYWORDS[0]))
                 asyncio.run_coroutine_threadsafe(notify_curfew(), _discord_bot.loop)
         if '--once' in sys.argv: break
         time.sleep(10)
