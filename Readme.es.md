@@ -18,6 +18,7 @@
 > Documentación principal: [English](Readme.md) · [Deutsch](Readme.de.md) · [Français](Readme.fr.md)
 > Manual completo: [English](Readme.en.full.md) · [Deutsch](Readme.de.full.md) · [Français](Readme.fr.full.md)
 > Este es el manual largo en español (hardware, BIOS, benchmarks, catálogo de modelos).
+> El bot también admite **Signal** además de Discord (`CHAT_BACKEND=signal|both`); ver la guía en [Readme.md](Readme.md#signal-optional-transport).
 
 ## ░░ v10: El Manual Definitivo (La Era de Discord) 🦞
 

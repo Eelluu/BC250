@@ -43,6 +43,24 @@ DATA_DIR = Path("/opt/netscan/data")
 LLM_URL = os.environ.get("LLM_URL", "http://localhost:8080/v1")
 LLM_SERVICE = "llama-swap" # Service to stop for VRAM management
 
+# Chat transport: discord | signal | both. Signal uses a local signal-cli
+# daemon; its messages enter the same queue as Discord's, so the chat worker,
+# mode keywords, approvals and job reports are shared.
+CHAT_BACKEND = os.environ.get("CHAT_BACKEND", "discord").strip().lower()
+SIGNAL_NUMBER = os.environ.get("SIGNAL_NUMBER", "").strip()
+SIGNAL_OWNER = os.environ.get("SIGNAL_OWNER", "").strip()
+SIGNAL_RPC_URL = os.environ.get("SIGNAL_RPC_URL", "http://127.0.0.1:7583").strip()
+
+try:
+    from signal_backend import SignalBackend, SignalChannel, SignalMessage  # noqa: E402
+except Exception:  # noqa: BLE001 - Signal is optional
+    SignalBackend = SignalChannel = SignalMessage = None  # type: ignore
+
+_signal_backend = None
+# One queue for every transport. It used to live on the Discord client, which
+# made signal-only mode impossible (no client -> no queue).
+msg_queue: queue.Queue = queue.Queue()
+
 # Health / resilience
 LLM_HEALTH_TIMEOUT_S = 10
 LLM_RECOVER_WAIT_S = 60
@@ -813,7 +831,7 @@ class OwnerCommandTree(discord.app_commands.CommandTree):
 class DiscordBot(discord.Client):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.msg_queue = queue.Queue()
+        self.msg_queue = msg_queue
         self.tree = OwnerCommandTree(self)
         _register_slash_commands(self.tree)
 
@@ -1076,7 +1094,57 @@ def start_discord_bot():
         _discord_bot = None
     threading.Thread(target=run_bot, daemon=True).start()
 
+def start_signal_bot():
+    global _signal_backend
+    if "signal" not in CHAT_BACKEND:
+        return
+    if SignalBackend is None:
+        log("  Signal: signal_backend.py missing, chat disabled")
+        return
+    if not SIGNAL_NUMBER or not SIGNAL_OWNER:
+        log("  Signal: SIGNAL_NUMBER/SIGNAL_OWNER not set, chat disabled")
+        return
+
+    backend = SignalBackend(SIGNAL_NUMBER, SIGNAL_OWNER, SIGNAL_RPC_URL,
+                            DISCORD_OWNER_ID)
+    _signal_backend = backend
+
+    class _SignalBotBridge:
+        """The tiny slice of DiscordBot.on_message() that is not transport-specific."""
+        user = type("_SignalUser", (), {"id": SIGNAL_NUMBER})()
+
+    bridge = _SignalBotBridge()
+    bridge.msg_queue = msg_queue
+
+    def _handle(msg):
+        text = (msg.content or "").strip()
+        low = text.lower()
+        # Text equivalents of the slash commands: Signal has no command menu.
+        if low in ("/status", "status", "estado", "/estado"):
+            discord_send_to_channel(msg.channel, _status_text())
+            return
+        if low in ("/help", "help", "ayuda", "/ayuda"):
+            discord_send_to_channel(msg.channel, HELP_TEXT)
+            return
+        for prefix in ("/forget ", "forget ", "olvidar ", "/olvidar "):
+            if low.startswith(prefix):
+                key = text[len(prefix):].strip()
+                discord_send_to_channel(msg.channel, _forget_pref(key))
+                return
+        # Mode keywords, 'aprobar/rechazar', attachments and normal chat all go
+        # through the same handler as Discord.
+        try:
+            asyncio.run(DiscordBot.on_message(bridge, msg))
+        except Exception as e:
+            log(f"  Signal: message handler failed: {_exc_summary(e)}")
+
+    backend.start(_handle)
+    log(f"  Signal: listening as {SIGNAL_NUMBER} (RPC {SIGNAL_RPC_URL})")
+
+
 def discord_reply(msg_obj, text):
+    if SignalMessage is not None and isinstance(msg_obj, SignalMessage) and _signal_backend:
+        return _signal_backend.send(msg_obj.channel.chat_id, text)
     if not _discord_bot: return False
     for chunk in _split_message(text[:SIGNAL_MAX_REPLY] if len(text) <= SIGNAL_MAX_REPLY else text, SIGNAL_MAX_REPLY):
         future = asyncio.run_coroutine_threadsafe(msg_obj.reply(chunk), _discord_bot.loop)
@@ -1088,7 +1156,9 @@ def discord_reply(msg_obj, text):
     return True
 
 def discord_send_to_channel(channel, text):
-    """Send a message to a specific channel/thread."""
+    """Send a message to a specific channel/thread (Discord or Signal)."""
+    if SignalChannel is not None and isinstance(channel, SignalChannel) and _signal_backend:
+        return _signal_backend.send(channel.chat_id, text)
     if not _discord_bot: return False
     for chunk in _split_message(text[:SIGNAL_MAX_REPLY] if len(text) <= SIGNAL_MAX_REPLY else text, SIGNAL_MAX_REPLY):
         future = asyncio.run_coroutine_threadsafe(channel.send(chunk), _discord_bot.loop)
@@ -1100,6 +1170,8 @@ def discord_send_to_channel(channel, text):
     return True
 
 def discord_send_attachment(msg_obj, text, path):
+    if SignalMessage is not None and isinstance(msg_obj, SignalMessage) and _signal_backend:
+        return _signal_backend.send(msg_obj.channel.chat_id, text, [path])
     if not _discord_bot: return False
     async def send(): await msg_obj.reply(text[:SIGNAL_MAX_REPLY], file=discord.File(path))
     future = asyncio.run_coroutine_threadsafe(send(), _discord_bot.loop)
@@ -1110,7 +1182,9 @@ def discord_send_attachment(msg_obj, text, path):
         return False
 
 def discord_send_file_to_channel(channel, text, path):
-    """Send a file to a specific channel/thread."""
+    """Send a file to a specific channel/thread (Discord or Signal)."""
+    if SignalChannel is not None and isinstance(channel, SignalChannel) and _signal_backend:
+        return _signal_backend.send(channel.chat_id, text, [path])
     if not _discord_bot: return False
     async def send(): await channel.send(text[:SIGNAL_MAX_REPLY], file=discord.File(path))
     future = asyncio.run_coroutine_threadsafe(send(), _discord_bot.loop)
@@ -1315,6 +1389,9 @@ def _new_streamer(channel):
     """A streamer bound to `channel`, or None when streaming is unavailable."""
     if not CHAT_STREAMING or not channel or _bot_loop() is None:
         return None
+    if SignalChannel is not None and isinstance(channel, SignalChannel):
+        # Signal has no message edits: delivery is one final message.
+        return None
     return DiscordStreamer(lambda t: _stream_send(channel, t),
                             lambda m, t: _stream_edit(m, t))
 
@@ -1357,8 +1434,8 @@ def _status_text():
     """Read-only status snapshot for /estado. Blocks on HTTP -> call in a thread."""
     na = t("status.na")
     qsize = na
-    if _discord_bot:
-        try: qsize = _discord_bot.msg_queue.qsize()
+    if _discord_bot or _signal_backend:
+        try: qsize = msg_queue.qsize()
         except Exception: pass
     try:
         models = ", ".join(m.split(':')[0] for m in get_llm_models()[:6]) or na
@@ -1442,7 +1519,7 @@ def _enqueue_direct(interaction, tool, arg, channel=None):
     channel = channel or interaction.channel
     if channel is None:
         return False
-    _discord_bot.msg_queue.put({
+    msg_queue.put({
         'text': f"[slash {tool}] {arg}",
         'thread_id': channel.id,
         'is_thread': True,
@@ -1508,10 +1585,19 @@ def _register_slash_commands(tree):
 
 
 def _dm_owner(text):
-    """Send a message to the owner via Discord DM, split into <=2000-char chunks.
-    Returns True if the DM was delivered."""
+    """Send a message to the owner on every configured transport.
+
+    Discord splits at 2000 chars; Signal does the same inside its backend.
+    Returns True if at least one transport delivered it.
+    """
+    delivered = False
+    if _signal_backend is not None and "signal" in CHAT_BACKEND:
+        try:
+            delivered = _signal_backend.send_to_owner(text)
+        except Exception as e:
+            log(f"  Signal: owner DM failed: {_exc_summary(e)}")
     if not _discord_bot:
-        return False
+        return delivered
     chunks = _split_message(text, SIGNAL_MAX_REPLY)
     async def _send():
         try:
@@ -1527,10 +1613,10 @@ def _dm_owner(text):
             return False
     future = asyncio.run_coroutine_threadsafe(_send(), _discord_bot.loop)
     try:
-        return future.result(timeout=30)
+        return bool(future.result(timeout=30)) or delivered
     except Exception as e:
         log(f"  Discord: owner DM failed (timeout/loop): {_exc_summary(e)}")
-        return False
+        return delivered
 
 
 # ─── LLM Integration ────────────────────────────────────────────────────────
@@ -2478,7 +2564,7 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
             await interaction.response.send_message(
                 t("approval.ask_sent", script=script_name), ephemeral=True)
             if _discord_bot:
-                _discord_bot.msg_queue.put({
+                msg_queue.put({
                     'text': (
                         f"AK wants to know more about the proposed script '{script_name}'. "
                         f"Summary: {info['summary']}. "
@@ -2547,7 +2633,16 @@ def _cleanup_expired_scripts():
         log(f"  Edit expired (24h timeout): {edit_id}")
 
 def _send_approval_embed(channel, embed, view):
-    """Send an approval embed with buttons to a channel. Must run on Discord event loop."""
+    """Send an approval request: embed+buttons on Discord, plain text on Signal."""
+    if SignalChannel is not None and isinstance(channel, SignalChannel) and _signal_backend:
+        parts = [embed.title or ""]
+        if embed.description:
+            parts.append(embed.description)
+        for field in embed.fields:
+            parts.append(f"{field.name}: {field.value}")
+        if embed.footer and embed.footer.text:
+            parts.append(embed.footer.text)
+        return _signal_backend.send(channel.chat_id, "\n\n".join(p for p in parts if p))
     if not _discord_bot: return False
     async def send():
         await channel.send(embed=embed, view=view)
@@ -3256,12 +3351,12 @@ def _remove_tmp_files(*path_lists):
 
 
 def process_discord_chat(tag=None):
-    if not _discord_bot: return 0
+    if not _discord_bot and not _signal_backend: return 0
     # In smart/sleep mode, skip all assistant processing (saves RAM)
     if _current_mode in ('smart', 'sleep'):
         # Drain queue silently
         while True:
-            try: _discord_bot.msg_queue.get_nowait()
+            try: msg_queue.get_nowait()
             except queue.Empty: break
         return 0
     # Media generation stops llama-swap, which would abort a running cron job.
@@ -3274,7 +3369,7 @@ def process_discord_chat(tag=None):
             sd_watchdog_ping()
     count = 0
     while True:
-        try: msg = _discord_bot.msg_queue.get_nowait()
+        try: msg = msg_queue.get_nowait()
         except queue.Empty: break
         count += 1
         # NB: not msg.get('thread_channel', msg['reply_to'].channel) — that default
@@ -3383,8 +3478,8 @@ def chat_worker_loop():
 
 def start_chat_worker():
     """Start the chat consumer thread (no-op when Discord is not configured)."""
-    if not DISCORD_TOKEN:
-        log("  Chat worker: DISCORD_TOKEN not set, chat disabled")
+    if not DISCORD_TOKEN and "signal" not in CHAT_BACKEND:
+        log("  Chat worker: no chat transport configured, chat disabled")
         return
     threading.Thread(target=chat_worker_loop, daemon=True, name="chat-worker").start()
 
@@ -4522,9 +4617,10 @@ def generate_video(prompt, msg_obj=None, thread_channel=None, input_image=None):
 def main():
     global _last_mode
     global _current_mode
-    log("Starting Queue Runner v10 (Secure + Cron + Discord)")
+    log(f"Starting Queue Runner v10 (Secure + Cron + {CHAT_BACKEND})")
     load_history()
     start_discord_bot()
+    start_signal_bot()
     start_chat_worker()
     # Warn once if LLM_MODEL doesn't match any model advertised by llama-swap
     # (turns the cryptic 'HTTP 404' on chat into an actionable startup warning).

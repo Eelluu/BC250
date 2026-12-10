@@ -127,6 +127,25 @@ bee.cpp or PreonStar — llama-swap does not care which binary is behind a model
 
 Jobs are paused outside useful hours (`USEFUL_HOURS_START`/`END`, default 09:00–21:00).
 
+### Signal (optional transport)
+
+`install.sh` asks for the chat transport: **Discord**, **Signal** or **both**
+(`CHAT_BACKEND`). Signal runs through a local `signal-cli` daemon (linked device,
+JSON-RPC on `127.0.0.1:7583`); the installer creates the service but does not link
+the account. Link it once:
+
+```bash
+signal-cli -a +YOUR_BOT_NUMBER link -n bc250
+# scan the QR from Signal > Linked devices
+rc-service signal-cli start        # or systemctl start signal-cli
+```
+
+Signal has no slash commands, buttons, threads or message edits: the commands
+become plain text (`status`, `mode intelligent`, `help`, `forget <key>`,
+`aprobar <name>`), approvals are text, and replies are sent as one final message.
+Chat, attachments, jobs and report delivery use the same queue as Discord. The bot
+needs `SIGNAL_NUMBER` (the linked number) and `SIGNAL_OWNER` (yours) in `.env`.
+
 ## 7. API
 
 llama-swap is OpenAI-compatible:

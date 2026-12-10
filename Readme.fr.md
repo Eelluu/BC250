@@ -125,6 +125,13 @@ bee.cpp ou PreonStar — llama-swap s'en moque). Un couvre-feu à 01:00 bascule 
 
 Les jobs sont en pause hors des heures utiles (`USEFUL_HOURS_START`/`END`, 09:00–21:00 par défaut).
 
+### Signal (option)
+
+`CHAT_BACKEND=signal|both` bascule le chat sur un démon local `signal-cli`
+(appareil lié, JSON-RPC sur `127.0.0.1:7583`). Pas de commandes slash ni de boutons :
+les commandes deviennent du texte (`status`, `mode intelligent`, `help`, `aprobar <name>`),
+et la réponse arrive en un seul message. Jobs et rapports utilisent la même file.
+
 ## 7. API
 
 ```bash

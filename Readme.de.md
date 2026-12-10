@@ -125,6 +125,13 @@ PreonStar — llama-swap ist das egal). Eine Sperrstunde um 01:00 schaltet smart
 
 Jobs pausieren außerhalb der Nutzungszeiten (`USEFUL_HOURS_START`/`END`, Standard 09:00–21:00).
 
+### Signal (optional)
+
+`CHAT_BACKEND=signal|both` schaltet den Chat auf einen lokalen `signal-cli`-Daemon
+(verknüpftes Gerät, JSON-RPC auf `127.0.0.1:7583`) um. Keine Slash-Befehle/Buttons:
+die Befehle werden zu Text (`status`, `mode intelligent`, `help`, `aprobar <name>`),
+und Antworten kommen als eine Nachricht. Jobs und Berichte laufen über dieselbe Queue.
+
 ## 7. API
 
 ```bash

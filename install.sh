@@ -644,6 +644,85 @@ env_key_set() {
     fi
 }
 
+# Create the signal-cli daemon service when Signal is selected and the binary is
+# present. The account must be linked first (signal-cli link + QR); the service
+# is enabled but not force-started, so a not-yet-linked account is not a crash loop.
+ensure_signal_cli() {
+    command -v signal-cli >/dev/null 2>&1 && return 0
+    log_info "Signal selected: installing signal-cli and a JRE..."
+    if is_alpine; then
+        apk add --no-cache openjdk25-jre-headless signal-cli >/dev/null 2>&1 || true
+    elif is_arch; then
+        pacman -S --needed --noconfirm jre-openjdk >/dev/null 2>&1 || true
+        if command -v yay >/dev/null 2>&1; then
+            yay -S --needed --noconfirm signal-cli >/dev/null 2>&1 || true
+        elif command -v paru >/dev/null 2>&1; then
+            paru -S --needed --noconfirm signal-cli >/dev/null 2>&1 || true
+        fi
+    elif is_fedora; then
+        dnf install -y java-25-openjdk-headless signal-cli >/dev/null 2>&1 || true
+    fi
+    command -v signal-cli >/dev/null 2>&1
+}
+
+install_signal_service() {
+    local backend number cli
+    backend=$(env_get CHAT_BACKEND)
+    number=$(env_get SIGNAL_NUMBER)
+    [[ "$backend" == "signal" || "$backend" == "both" ]] || return 0
+    ensure_signal_cli || true
+    cli=$(command -v signal-cli 2>/dev/null || true)
+    [[ "$backend" == "signal" || "$backend" == "both" ]] || return 0
+    if [[ -z "$cli" ]]; then
+        log_warn "Signal selected but signal-cli is not installed; service not created."
+        return 0
+    fi
+    if [[ -z "$number" ]]; then
+        log_warn "Signal selected but SIGNAL_NUMBER is empty; service not created."
+        return 0
+    fi
+
+    mkdir -p /var/lib/signal-cli
+    chmod 700 /var/lib/signal-cli
+
+    if is_alpine; then
+        cat > /etc/init.d/signal-cli <<EOF
+#!/sbin/openrc-run
+name="signal-cli"
+command="${cli}"
+command_args="-a ${number} --data-dir /var/lib/signal-cli daemon --http 127.0.0.1:7583"
+pidfile="/run/signal-cli.pid"
+command_background=true
+depend() {
+    need net
+    after llama-swap
+}
+EOF
+        chmod +x /etc/init.d/signal-cli
+        rc-update add signal-cli default 2>/dev/null || true
+    elif is_systemd; then
+        cat > /etc/systemd/system/signal-cli.service <<EOF
+[Unit]
+Description=signal-cli daemon (JSON-RPC for the BC-250 bot)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${cli} -a ${number} --data-dir /var/lib/signal-cli daemon --http 127.0.0.1:7583
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        systemctl daemon-reload
+        systemctl enable signal-cli.service 2>/dev/null || true
+    fi
+    log_ok "signal-cli service created (enabled, not started)"
+    log_info "Link the account once: ${cli} -a ${number} link -n bc250"
+    log_info "Then scan the QR from Signal > Linked devices and start the service."
+}
+
 # Ask which language the BOT speaks (the installer itself stays in English) and
 # store it as BOT_LANG. English is the default, so an unattended install is
 # deterministic instead of inheriting the caller's locale.
@@ -683,6 +762,64 @@ ask_bot_language() {
     fi
     env_key_set BOT_LANG "$code"
     log_ok "Bot language: ${code}"
+}
+
+# Choose the chat transport. Discord is unchanged; Signal runs through a local
+# signal-cli daemon and turns the slash commands into plain text commands. Both
+# share the same job queue, approvals and report delivery.
+ask_chat_backend() {
+    local current default choice number owner
+    current=$(env_get CHAT_BACKEND)
+    default="${current:-discord}"
+    case "$default" in discord|signal|both) ;; *) default=discord;; esac
+
+    if [[ -t 0 ]]; then
+        echo ""
+        log_info "Chat transport:"
+        echo "    [1] Discord only (default)"
+        echo "    [2] Signal only"
+        echo "    [3] Both (separate conversations, shared jobs)"
+        prompt_input "  Choice [${default}]: " choice
+        choice="${choice:-$default}"
+        case "$choice" in
+            1|discord|Discord) choice=discord;;
+            2|signal|Signal)   choice=signal;;
+            3|both|Both)       choice=both;;
+            *) log_warn "Unknown transport '${choice}' - using Discord."; choice=discord;;
+        esac
+
+        if [[ "$choice" == "signal" || "$choice" == "both" ]]; then
+            number=$(env_get SIGNAL_NUMBER)
+            owner=$(env_get SIGNAL_OWNER)
+            prompt_input "  Signal bot number (E.164, e.g. +34600000000) [${number:-none}]: " _sn
+            number="${_sn:-$number}"
+            prompt_input "  Signal owner number (yours) [${owner:-none}]: " _so
+            owner="${_so:-$owner}"
+            if [[ ! "$number" =~ ^\+[0-9]+$ ]] || [[ ! "$owner" =~ ^\+[0-9]+$ ]]; then
+                log_warn "Signal numbers must be E.164 with a leading +. Chat stays disabled until fixed."
+            fi
+        fi
+    else
+        choice="$default"
+    fi
+
+    mkdir -p "${NETSCAN_DIR}"
+    [[ -f "${NETSCAN_DIR}/.env" ]] || { : > "${NETSCAN_DIR}/.env"; chmod 600 "${NETSCAN_DIR}/.env"; }
+    env_key_set CHAT_BACKEND "$choice"
+    if [[ "$choice" == "signal" || "$choice" == "both" ]]; then
+        [[ -n "${number:-}" ]] && env_key_set SIGNAL_NUMBER "$number"
+        [[ -n "${owner:-}" ]] && env_key_set SIGNAL_OWNER "$owner"
+        env_key_set SIGNAL_RPC_URL "http://127.0.0.1:7583"
+        if ! command -v signal-cli >/dev/null 2>&1; then
+            log_warn "signal-cli not found. Install Java 25 and signal-cli from"
+            log_warn "https://github.com/AsamK/signal-cli/releases, then link this box:"
+            log_warn "  signal-cli -a ${number:-+NUMBER} link -n bc250"
+            log_warn "and scan the QR from Signal > Linked devices. Re-run '${0} configure' after."
+        else
+            log_info "signal-cli found: $(command -v signal-cli)"
+        fi
+    fi
+    log_ok "Chat transport: ${choice}"
 }
 
 # Merge a freshly rendered .env template into the existing file instead of
@@ -885,8 +1022,9 @@ EOF
         "${DATA_DIR}/leaks" "${DATA_DIR}/market" "${DATA_DIR}/think" \
         "${DATA_DIR}/web" "${DATA_DIR}/research"
 
-    # ── 2.5 Bot language (en|de|es|fr) ──
+    # ── 2.5 Bot language (en|de|es|fr) + chat transport ──
     ask_bot_language
+    ask_chat_backend
 
     # ── 3. Python venv ──
     if [[ ! -d "${VENV_DIR}" ]]; then
@@ -1274,6 +1412,9 @@ SERVEOF
         systemctl enable llama-swap.service queue-runner.service
         log_ok "systemd services created and enabled"
     fi
+
+    # Signal transport (optional): service only, account linked by the owner.
+    install_signal_service
 
     # ── 11. Create default config.yaml if missing ──
     if [[ ! -f /opt/llama-swap/config.yaml ]]; then
@@ -1934,8 +2075,9 @@ cmd_configure() {
     # ── 1. Ensure directories exist ──
     mkdir -p "${NETSCAN_DIR}" "${DATA_DIR}" "${MODELS_DIR}"
 
-    # ── 1.5 Bot language (en|de|es|fr) ──
+    # ── 1.5 Bot language (en|de|es|fr) + chat transport ──
     ask_bot_language
+    ask_chat_backend
 
     # ── 2. Discord .env ──
     log_info "--- Discord Bot Configuration ---"
@@ -2364,6 +2506,8 @@ EOF
         fi
     fi
 
+    install_signal_service
+
     log_info ""
     log_ok "=== CONFIGURE COMPLETE ==="
     if is_systemd; then
@@ -2733,6 +2877,7 @@ Features:
   🧠 LLM:        Gemma 4 12B (multimodal: text + vision + audio + PDF) + MTP / DFlash speculative decoding
   🚀 PreonStar:  Optional native Vulkan engine for Qwen4-35B-A3B BCQ (150K ctx + MTP, ~1.2K t/s prefill)
   🌍 Languages:  Bot UI + reports in en / de / es / fr (BOT_LANG; installer stays English)
+  💬 Chat:       Discord, Signal (local signal-cli daemon) or both (CHAT_BACKEND)
   🎨 Images:      Qwen-Image 2.1 + HiDream-O1 + FLUX (via stable-diffusion.cpp)
   🎬 Video:       WAN 2.1 T2V (via stable-diffusion.cpp)
   📄 PDF:         Text extraction (poppler-utils / poppler) + OCR via Gemma 4 vision
@@ -2756,6 +2901,8 @@ Files created:
   /usr/local/bin/preonstar-ctl        — status / unload / solo test helper
   /etc/init.d/queue-runner            — OpenRC service for Discord bot (Alpine)
   /etc/init.d/llama-swap              — OpenRC service for LLM proxy (Alpine)
+  /etc/init.d/signal-cli              — OpenRC service for the Signal transport (optional)
+  /var/lib/signal-cli                 — signal-cli account/device data (optional)
   /etc/systemd/system/queue-runner.service — systemd service for Discord bot (Arch/CachyOS/Fedora)
   /etc/systemd/system/llama-swap.service   — systemd service for LLM proxy (Arch/CachyOS/Fedora)
 
