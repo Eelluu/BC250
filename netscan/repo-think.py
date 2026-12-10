@@ -19,6 +19,7 @@ import os, sys, json, time, re
 import urllib.request, urllib.error, urllib.parse
 from datetime import datetime
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ─── Config ───
 
@@ -220,6 +221,9 @@ if os.path.exists(PROFILE_JSON):
 
 def call_ollama(prompt, timeout=900):
     """Call Ollama with full chain-of-thought (no /nothink)."""
+    if "json" not in prompt.lower() and \
+            "regardless of the language of these instructions" not in prompt:
+        prompt = prompt + "\n\n" + language_directive()
     payload = json.dumps({
         "model": MODEL,
         "prompt": prompt,

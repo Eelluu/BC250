@@ -30,6 +30,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ─── Config ───
 
@@ -257,6 +258,9 @@ def run_ha(command, *args):
 
 def call_ollama(system_prompt, user_prompt, temperature=0.4, max_tokens=2000):
     """Call local Ollama for analysis."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     # Health check
     try:
         req = urllib.request.Request(f"{OLLAMA_URL}/api/tags")

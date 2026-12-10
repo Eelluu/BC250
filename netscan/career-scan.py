@@ -71,6 +71,9 @@ OLLAMA_MODEL = os.environ.get("LLM_MODEL", LLM_MODEL)
 
 def call_llm(system_prompt, user_prompt, temperature=0.3, max_tokens=3000):
     """Call local LLM via llama-swap (OpenAI format)."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     payload = json.dumps({
         "model": LLM_MODEL,
         "messages": [

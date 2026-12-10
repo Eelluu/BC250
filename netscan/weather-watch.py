@@ -18,6 +18,7 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 
@@ -197,6 +198,9 @@ def save_json(path, data):
 
 def call_ollama(system_prompt, user_prompt, temperature=0.3, max_tokens=2500):
     """Call Ollama LLM."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     try:
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=10) as r:
             tags = json.loads(r.read())

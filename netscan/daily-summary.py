@@ -30,6 +30,7 @@ import urllib.request
 from datetime import datetime, date
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ─── Configuration ──────────────────────────────────────────────────────────
 DATA_DIR = Path("/opt/netscan/data")
@@ -253,6 +254,9 @@ def extract_life_advisor():
 # ─── LLM call ──────────────────────────────────────────────────────────────
 def call_llm(system_prompt, user_prompt, temperature=0.7, max_tokens=4096):
     """Call Ollama chat API."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     payload = json.dumps({
         "model": OLLAMA_MODEL,
         "messages": [

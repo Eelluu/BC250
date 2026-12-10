@@ -43,6 +43,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 OLLAMA_URL = "http://localhost:11434"
@@ -243,6 +244,9 @@ def strip_html(html):
 
 def call_ollama(system_prompt, user_prompt, temperature=0.2, max_tokens=2000):
     """Call Ollama for LLM analysis."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     try:
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=10) as r:
             tags = json.loads(r.read())

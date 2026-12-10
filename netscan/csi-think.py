@@ -31,6 +31,7 @@ import argparse, html, json, os, re, sys, time, urllib.request, urllib.error, ur
 from datetime import datetime, timedelta
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 
@@ -324,6 +325,9 @@ def fetch_url(url, timeout=20):
 
 def call_ollama(system, user, temperature=0.5, max_tokens=4000, think=True):
     """Call Ollama LLM with chain-of-thought enabled."""
+    if "json" not in system.lower() and \
+            "regardless of the language of these instructions" not in system:
+        system = system + "\n\n" + language_directive()
     prefix = "" if think else "/nothink\n"
     payload = json.dumps({
         "model": OLLAMA_MODEL,

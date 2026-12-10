@@ -18,6 +18,8 @@ import json
 import urllib.request
 import urllib.parse
 
+from i18n import language_directive
+
 # LLM Proxy Config (llama-swap / OpenAI format)
 LLM_URL = os.environ.get("LLM_URL", "http://localhost:8080/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "gemma4-26b-q3")
@@ -35,6 +37,14 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3,
     instead of ~130s). The "/nothink" prefix this repo used before is a Qwen
     convention and does nothing to those models.
     """
+    # Keep generated prose in BOT_LANG without every one of the ~30 job scripts
+    # remembering to ask for it. Structured-extraction prompts ask for JSON and
+    # are left alone: translating keys or enum values would break their parsers.
+    # Skip if the caller already appended the same directive.
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
+
     body = {
         "model": LLM_MODEL,
         "messages": [

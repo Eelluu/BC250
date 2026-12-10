@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from glob import glob
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 OLLAMA_URL = "http://localhost:11434"
@@ -97,6 +98,9 @@ def truncate(text, max_chars=1500):
 
 def call_ollama(system_prompt, user_prompt, temperature=0.3, max_tokens=4000, think=True):
     """Call Ollama with chain-of-thought support for deep analysis."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     try:
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=10) as r:
             tags = json.loads(r.read())

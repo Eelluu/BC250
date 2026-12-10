@@ -35,6 +35,7 @@ import html as html_mod
 from datetime import datetime, timezone
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 OLLAMA_URL = "http://localhost:11434"
@@ -288,6 +289,9 @@ def is_always_watch(title):
 
 def call_ollama(system_prompt, user_content, timeout=OLLAMA_TIMEOUT):
     """Call Ollama chat API. Returns response text."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     payload = json.dumps({
         "model": OLLAMA_MODEL,
         "messages": [

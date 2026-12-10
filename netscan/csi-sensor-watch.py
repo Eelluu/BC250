@@ -29,6 +29,7 @@ from datetime import datetime, timezone, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -107,6 +108,9 @@ def save_json(path, data):
 
 def call_ollama(system_prompt, user_content, timeout=OLLAMA_TIMEOUT):
     """Call Ollama chat API. Returns response text."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     payload = json.dumps({
         "model": OLLAMA_MODEL,
         "messages": [

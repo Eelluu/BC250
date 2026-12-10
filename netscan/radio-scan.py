@@ -39,6 +39,7 @@ from datetime import datetime, timedelta
 from html import unescape
 from html.parser import HTMLParser
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ─── Config ───
 
@@ -155,6 +156,9 @@ def save_json(path, data):
 
 def call_ollama(system_prompt, user_prompt, temperature=0.3, max_tokens=2000):
     """Call Ollama for LLM analysis. Returns text or None."""
+    if "json" not in system_prompt.lower() and \
+            "regardless of the language of these instructions" not in system_prompt:
+        system_prompt = system_prompt + "\n\n" + language_directive()
     # Health check
     try:
         with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=10) as r:
