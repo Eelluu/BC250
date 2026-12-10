@@ -33,6 +33,7 @@ import urllib.parse
 from datetime import datetime, timedelta
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output, call_llm
+from i18n import t, language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 # LLM Proxy (llama-swap / OpenAI format) via llm_sanitize
@@ -44,16 +45,16 @@ def write_digest(snapshot):
     stats = (snapshot.get("stats") or {}).get("b2b_net_pln_monthly") or {}
     meta = snapshot.get("meta") or {}
     analysis = (snapshot.get("analysis") or "").strip()
-    out = ["# Salarios B2B - " + datetime.now().strftime("%Y-%m-%d"), ""]
+    out = [t("salary.digest_title", date=datetime.now().strftime("%Y-%m-%d")), ""]
     if stats:
         med = int(stats.get("median_mid") or 0)
         lo = int(stats.get("p25_mid") or 0)
         hi = int(stats.get("p75_mid") or 0)
-        out += ["| Mediana | P25 | P75 |", "|---:|---:|---:|",
+        out += [t("salary.table_header"), "|---:|---:|---:|",
                 "| %s PLN | %s | %s |" % (format(med, ","), format(lo, ","), format(hi, ",")),
                 ""]
-    out.append("%s registros de %s fuentes" % (
-        meta.get("total_records", "?"), len(meta.get("sources") or [])))
+    out.append(t("salary.records", records=meta.get("total_records", "?"),
+                 sources=len(meta.get("sources") or [])))
     if analysis:
         out += ["", analysis[:900]]
     (SALARY_DIR / "latest-digest.md").write_text("\n".join(out) + "\n", encoding="utf-8")
@@ -731,7 +732,8 @@ Analyze:
 3. How this compares to FAANG vs silicon vs automotive tiers
 4. Actionable insights for someone at T4 level (15yr exp) considering T5 promotion or external move"""
 
-    return call_llm(system, prompt, temperature=0.3, max_tokens=2000)
+    return call_llm(system + "\n" + language_directive(), prompt,
+                    temperature=0.3, max_tokens=2000)
 
 
 # ── History Management ─────────────────────────────────────────────────────

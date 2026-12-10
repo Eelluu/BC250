@@ -41,6 +41,8 @@ import urllib.parse
 import hashlib
 from datetime import datetime, timedelta
 
+from i18n import t, language_directive
+
 # ─── Config ───
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -872,20 +874,20 @@ Output ONLY valid JSON. No markdown.
 """
 
 PITCH_SYSTEM_PROMPT = """\
-Eres un cazatalentos que escribe un pequeño texto de candidatura para AK,
-Principal Embedded Software Engineer especializado en drivers de cámara del
-kernel de Linux, BSP de SoC y ADAS de automoción.
+You are a headhunter writing a short application blurb for AK,
+Principal Embedded Software Engineer specialised in Linux kernel camera
+drivers, SoC BSP and automotive ADAS.
 
-CV MAESTRO DEL CANDIDATO (fuente de verdad para redactar):
+CANDIDATE'S MASTER CV (source of truth):
 {cv}
 
-Para CADA oferta de la lista escribe un pitch breve (1-2 frases, máx. 200
-caracteres) que un humano escribiría: referencia 1-2 requisitos concretos de
-la oferta y cómo la experiencia del CV los cumple directamente. Primera
-persona ("Yo/Tengo/He"), concreto, con seguridad, sin relleno ni clichés.
-Español. (Las ofertas se listan en el mensaje del usuario.)
+For EACH job in the list write a short pitch (1-2 sentences, max 200
+characters) that a human would write: reference 1-2 concrete requirements
+from the job and how the CV experience meets them directly. First person
+("I/Have/Led"), concrete, confident, no filler or clichés.
+(The jobs are listed in the user message.)
 
-Output ONLY a JSON array: [{"title": "<título exacto de la oferta>", "pitch": "<el pitch>"}]
+Output ONLY a JSON array: [{"title": "<exact job title>", "pitch": "<the pitch>"}]
 If no jobs, output []
 """
 
@@ -1158,13 +1160,14 @@ def generate_summary(jobs, intel_data, scan_meta):
         parts.append(json.dumps(intel_data, indent=2)[:2000])
 
     prompt = "\n".join(parts)
-    summary = call_llm(SYSTEM_PROMPT_SUMMARY, prompt, max_tokens=2000)
+    summary = call_llm(SYSTEM_PROMPT_SUMMARY + "\n\n" + language_directive(),
+                       prompt, max_tokens=2000)
     return summary or "\n".join(parts)
 
 
 def generate_pitches(jobs, limit=8):
     """Generate a short CV-grounded pitch ('why I'm good for this position')
-    per top job, in Spanish, from cv_master.md + the job's requirements.
+    per top job, in BOT_LANG, from cv_master.md + the job's requirements.
     Returns {title @ company: pitch}. One LLM call for all top jobs."""
     cv = get_cv_context()
     if not jobs or cv == "No master CV provided.":
@@ -1176,10 +1179,10 @@ def generate_pitches(jobs, limit=8):
         tips = j.get("tailored_cv_tips") or []
         lines.append(
             f"{i}. {j.get('title', '?')} @ {j.get('company', '?')}\n"
-            f"   Requisitos: {', '.join(str(r) for r in reqs[:5]) or 'no especificados'}\n"
-            f"   Puntos fuertes del CV: {', '.join(str(t) for t in tips[:4]) or 'no extraídos'}"
+            f"   Requirements: {', '.join(str(r) for r in reqs[:5]) or 'not specified'}\n"
+            f"   CV strengths: {', '.join(str(tp) for tp in tips[:4]) or 'not extracted'}"
         )
-    system_prompt = PITCH_SYSTEM_PROMPT.replace("{cv}", cv[:3000])
+    system_prompt = PITCH_SYSTEM_PROMPT.replace("{cv}", cv[:3000]) + "\n\n" + language_directive()
     result = call_llm(system_prompt, "\n".join(lines), temperature=0.5, max_tokens=1600)
     if not result:
         return {}
@@ -1219,34 +1222,35 @@ def write_report_digest(scan_data):
     pitches = scan_data.get("pitches") or {}
     hot = [j for j in jobs if (j.get("match_score") or 0) >= 70]
 
-    header = f"Total: {len(jobs)} match(es) · hot (≥70%): {len(hot)}"
+    header = t("career.total", total=len(jobs), hot=len(hot))
     if meta.get("companies_scanned"):
-        header += f" · empresas: {meta['companies_scanned']}"
+        header += t("career.companies", n=meta['companies_scanned'])
     lines = [
-        f"💼 **Career scan — {datetime.now().strftime('%d %b %Y')}**",
+        t("career.digest_title", date=datetime.now().strftime('%d %b %Y')),
         header,
         "",
     ]
     if hot:
-        lines.append("**Top matches:**")
+        lines.append(t("career.top_matches"))
         for j in sorted(hot, key=lambda x: -(x.get("match_score") or 0))[:10]:
             title = j.get("title") or "?"
             company = j.get("company") or "?"
             loc = j.get("location") or "?"
             url = (j.get("job_url") or "").strip()
-            lines.append(f"- [{j.get('match_score')}%] **{title}** at {company} ({loc})")
+            lines.append("- " + t("career.match", score=j.get('match_score'),
+                                  title=title, company=company, loc=loc))
             if url:
                 lines.append(f"  🔗 {url}")
             pitch = pitches.get(f"{title} @ {company}") or pitches.get(title) or ""
             if not pitch:
                 tips = j.get("tailored_cv_tips") or []
                 if tips:
-                    pitch = "💬 Destaco: " + ", ".join(str(t) for t in tips[:3]) + "."
+                    pitch = t("career.highlight", tips=", ".join(str(tp) for tp in tips[:3]))
             if pitch:
                 lines.append(f"  💬 {pitch}")
         lines.append("")
     if summary:
-        lines.append("**Resumen:**")
+        lines.append(t("career.summary"))
         lines.append(summary[:1800])
     with open(digest_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

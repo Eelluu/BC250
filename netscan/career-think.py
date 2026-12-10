@@ -17,6 +17,7 @@ import argparse, html, json, os, re, sys, time, urllib.request, urllib.error
 from datetime import datetime
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output
+from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 
@@ -650,7 +651,7 @@ Perform a FOCUSED DEEP ANALYSIS on {focus_label}:
 
 Be specific. Reference actual job titles and requirements when possible.
 Go DEEPER than a general overview. Provide actionable intelligence.
-Target: 500-700 words. English only."""
+Target: 500-700 words."""
 
         return system, user
 
@@ -699,7 +700,7 @@ Perform a DEEP CAREER STRATEGY ANALYSIS:
    - Negotiation leverage indicators
 
 Be specific. Reference actual job titles and requirements when possible.
-Target: 500-700 words. English only."""
+Target: 500-700 words."""
 
     return system, user
 
@@ -746,7 +747,8 @@ def think_one_company(slug, focus=None):
     # 2. Deep LLM analysis
     log(f"\n── Deep analysis{focus_label} (chain-of-thought enabled) ──")
     system, user = get_career_prompt(slug, company, career_data, focus=focus)
-    analysis = call_ollama(system, user, temperature=0.5, max_tokens=4000, think=True)
+    analysis = call_ollama(system + "\n" + language_directive(), user,
+                           temperature=0.5, max_tokens=4000, think=True)
 
     if not analysis:
         log("LLM analysis failed")
@@ -870,10 +872,11 @@ Create a CAREER MARKET INTELLIGENCE BRIEF:
 6. ACTION ITEMS (2-3 specific recommendations)
    What to do this week: apply, upskill, network, or wait.
 
-Target: 500-700 words. English only."""
+Target: 500-700 words."""
 
     log("\n── Running summary analysis (chain-of-thought) ──")
-    summary = call_ollama(system, user, temperature=0.4, max_tokens=4000, think=True)
+    summary = call_ollama(system + "\n" + language_directive(), user,
+                          temperature=0.4, max_tokens=4000, think=True)
 
     if not summary:
         log("Summary LLM call failed")
