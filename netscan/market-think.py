@@ -229,7 +229,7 @@ Analyze the following dimensions:
    Bull case vs bear case (2-3 sentences each).
 
 Be SPECIFIC — name concrete events, products, executives, dates.
-Target: 500-700 words of analysis. English only."""
+Target: 500-700 words of analysis."""
 
     # ── Crypto prompt ──
     elif sector == "crypto":
@@ -257,7 +257,7 @@ Target: 500-700 words of analysis. English only."""
    Top 3 risks: regulatory, technical, macro.
    Exchange/custody risks, concentration risks.
 
-Target: 400-500 words. English only."""
+Target: 400-500 words."""
 
     # ── Tech / Telecom / Media / Specialty ──
     elif sector in ("tech", "telecom", "media", "specialty"):
@@ -289,7 +289,7 @@ Target: 400-500 words. English only."""
 6. OUTLOOK
    Bull and bear case. Key catalysts next 12 months.
 
-Target: 400-600 words. English only."""
+Target: 400-600 words."""
 
     # ── Macro: market indices, gold, bonds, China, energy ──
     elif sector in ("market", "gold", "bonds", "china", "energy"):
@@ -318,7 +318,7 @@ Target: 400-600 words. English only."""
    How do trends in {sector} affect the tech job market in Poland/Europe?
    Capex cycles, FDI flows, regulatory environment.
 
-Target: 300-400 words. English only."""
+Target: 300-400 words."""
 
     else:
         user = f"""Strategic analysis of {name} ({sector}):
@@ -327,7 +327,7 @@ Target: 300-400 words. English only."""
 
 Cover: recent developments, competitive position, technology direction,
 career/hiring relevance, risk assessment.
-Target: 300-500 words. English only."""
+Target: 300-500 words."""
 
     return system, user
 
@@ -491,7 +491,7 @@ Create an EXECUTIVE MARKET INTELLIGENCE BRIEF:
 5. CAREER ACTION ITEMS (2-3 sentences)
    Specific implications for embedded Linux / semiconductor careers in Poland.
 
-Be concise but specific. Target: 600-900 words. English only."""
+Be concise but specific. Target: 600-900 words."""
 
     log("\n── Running summary analysis (chain-of-thought) ──")
     summary = sanitize_llm_output(call_llm(system, user, temperature=0.4,

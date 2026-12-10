@@ -105,7 +105,6 @@ STRUCTURE:
 5. MONETIZATION: 3 specific ways (Ads, IAP, Subscriptions).
 
 STYLE: Technical, precise, using latest Android standards.
-LANGUAGE: Spanish (Español).
 """
 
         full_plan = call_llm(system_prompt_plan, f"APP IDEA: {app['name']} - {app['description']}", temperature=0.3, max_tokens=5000)

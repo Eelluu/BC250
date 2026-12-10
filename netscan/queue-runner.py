@@ -81,10 +81,14 @@ DISCORD_GUILD_ID = int(os.environ.get('DISCORD_GUILD_ID') or 0)
 
 # ─── Mode Switching ────────────────────────────────────────────────────────
 # Keywords to switch modes (no AI needed — pure string matching)
-MODE_SMART_KEYWORDS = ('inteligente', 'intelligent', 'modo inteligente', 'smart mode', 'deep mode')
-MODE_ASSISTANT_KEYWORDS = ('asistente', 'assistant', 'modo asistente', 'normal mode')
-MODE_SLEEP_KEYWORDS = ('dormir', 'descansar', 'sleep mode', 'bot off', 'apagar bot', 'pausar bot')
-MODE_WAKE_KEYWORDS = ('despertar', 'encender bot', 'wake up', 'bot on', 'activar bot')
+MODE_SMART_KEYWORDS = ('inteligente', 'intelligent', 'modo inteligente', 'smart mode', 'deep mode',
+                       'schlau', 'intelligenter modus', 'mode intelligent')
+MODE_ASSISTANT_KEYWORDS = ('asistente', 'assistant', 'modo asistente', 'normal mode',
+                           'assistent', 'assistentenmodus', 'mode assistant')
+MODE_SLEEP_KEYWORDS = ('dormir', 'descansar', 'sleep mode', 'bot off', 'apagar bot', 'pausar bot',
+                       'schlafen', 'schlafmodus', 'veille', 'mode veille')
+MODE_WAKE_KEYWORDS = ('despertar', 'encender bot', 'wake up', 'bot on', 'activar bot',
+                      'aufwecken', 'aufwachen', 'réveiller', 'reveiller', 'réveil', 'reveil')
 # Auto-sleep: force sleep mode after this hour if in smart mode (prevents forgetting)
 SMART_MODE_CURFEW_HOUR = int(os.environ.get("SMART_MODE_CURFEW_HOUR", "1"))  # 1 = 1:00 AM
 # Current mode: 'assistant' (default), 'smart', or 'sleep'
@@ -3734,7 +3738,7 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
         try:
             if os.path.exists(SD_OUTPUT_PATH): os.remove(SD_OUTPUT_PATH)
         except Exception: pass
-        return "Image sent!"
+        return t("media.image_sent")
 
     use_qwen = bool(qwen_ok and allow_qwen and (SD_QWEN_MODEL or want == "qwen" or not hidream_model))
     if use_qwen:
@@ -3796,17 +3800,17 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
             discord_send_to_channel(thread_channel, f"🎨 {prompt}")
             discord_send_file_to_channel(thread_channel, "🎨 Original 512x512", SD_OUTPUT_PATH)
             if upscaled_path:
-                discord_send_file_to_channel(thread_channel, "🔍 Upscaled 4x", upscaled_path)
+                discord_send_file_to_channel(thread_channel, t("media.upscaled"), upscaled_path)
         elif msg_obj:
             discord_reply(msg_obj, f"🎨 {prompt}")
             discord_send_attachment(msg_obj, "🎨 Original 512x512", SD_OUTPUT_PATH)
             if upscaled_path:
-                discord_send_attachment(msg_obj, "🔍 Upscaled 4x", upscaled_path)
+                discord_send_attachment(msg_obj, t("media.upscaled"), upscaled_path)
         try:
             if os.path.exists(SD_OUTPUT_PATH): os.remove(SD_OUTPUT_PATH)
             if upscaled_path and os.path.exists(upscaled_path): os.remove(upscaled_path)
         except Exception: pass
-        return "Image sent!"
+        return t("media.image_sent")
 
     elif allow_hidream and hidream_model:
         log(f"  Using HiDream-O1: {os.path.basename(hidream_model)} (unified, ~20-40s)")
@@ -3866,17 +3870,17 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
             discord_send_to_channel(thread_channel, f"\U0001f3a8 {prompt}")
             discord_send_file_to_channel(thread_channel, "\U0001f3a8 Original 512x512", SD_OUTPUT_PATH)
             if upscaled_path:
-                discord_send_file_to_channel(thread_channel, "\U0001f50d Upscaled 4x", upscaled_path)
+                discord_send_file_to_channel(thread_channel, t("media.upscaled"), upscaled_path)
         elif msg_obj:
             discord_reply(msg_obj, f"\U0001f3a8 {prompt}")
             discord_send_attachment(msg_obj, "\U0001f3a8 Original 512x512", SD_OUTPUT_PATH)
             if upscaled_path:
-                discord_send_attachment(msg_obj, "\U0001f50d Upscaled 4x", upscaled_path)
+                discord_send_attachment(msg_obj, t("media.upscaled"), upscaled_path)
         try:
             if os.path.exists(SD_OUTPUT_PATH): os.remove(SD_OUTPUT_PATH)
             if upscaled_path and os.path.exists(upscaled_path): os.remove(upscaled_path)
         except Exception: pass
-        return "Image sent!"
+        return t("media.image_sent")
 
     # ── FLUX.2 / FLUX.1 (fallbacks; also selected explicitly with --model=flux*) ──
     flux_model_path = None
@@ -3967,17 +3971,17 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
             discord_send_to_channel(thread_channel, f"\U0001f3a8 {prompt}")
             discord_send_file_to_channel(thread_channel, "\U0001f3a8 Original 512x512", SD_OUTPUT_PATH)
             if upscaled_path:
-                discord_send_file_to_channel(thread_channel, "\U0001f50d Upscaled 4x", upscaled_path)
+                discord_send_file_to_channel(thread_channel, t("media.upscaled"), upscaled_path)
         elif msg_obj:
             discord_reply(msg_obj, f"\U0001f3a8 {prompt}")
             discord_send_attachment(msg_obj, "\U0001f3a8 Original 512x512", SD_OUTPUT_PATH)
             if upscaled_path:
-                discord_send_attachment(msg_obj, "\U0001f50d Upscaled 4x", upscaled_path)
+                discord_send_attachment(msg_obj, t("media.upscaled"), upscaled_path)
         try:
             if os.path.exists(SD_OUTPUT_PATH): os.remove(SD_OUTPUT_PATH)
             if upscaled_path and os.path.exists(upscaled_path): os.remove(upscaled_path)
         except Exception: pass
-        return "Image sent!"
+        return t("media.image_sent")
 
     # ── FLUX.1 (LAST FALLBACK) — latent diffusion with VAE + text encoders ──
     flux_dir = SD_FLUX_DIR
@@ -4073,18 +4077,18 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
         discord_send_to_channel(thread_channel, f"🎨 {prompt}")
         discord_send_file_to_channel(thread_channel, "🎨 Original 512x512", SD_OUTPUT_PATH)
         if upscaled_path:
-            discord_send_file_to_channel(thread_channel, "🔍 Upscaled 4x", upscaled_path)
+            discord_send_file_to_channel(thread_channel, t("media.upscaled"), upscaled_path)
     elif msg_obj:
         discord_reply(msg_obj, f"🎨 {prompt}")
         discord_send_attachment(msg_obj, "🎨 Original 512x512", SD_OUTPUT_PATH)
         if upscaled_path:
-            discord_send_attachment(msg_obj, "🔍 Upscaled 4x", upscaled_path)
+            discord_send_attachment(msg_obj, t("media.upscaled"), upscaled_path)
     # Cleanup tmp files
     try:
         if os.path.exists(SD_OUTPUT_PATH): os.remove(SD_OUTPUT_PATH)
         if upscaled_path and os.path.exists(upscaled_path): os.remove(upscaled_path)
     except Exception: pass
-    return "Image sent!"
+    return t("media.image_sent")
 
 
 def _edit_target_size(reference_path):
@@ -4200,7 +4204,7 @@ def edit_image(instruction, reference_path, msg_obj=None, thread_channel=None):
             if os.path.exists(edited_path): os.remove(edited_path)
             if resized_path != reference_path and os.path.exists(resized_path): os.remove(resized_path)
         except Exception: pass
-        return "Image edited!"
+        return t("media.image_edited")
 
     elif hidream_model:
         log(f"  Editing with HiDream-O1: {os.path.basename(hidream_model)}")
@@ -4244,7 +4248,7 @@ def edit_image(instruction, reference_path, msg_obj=None, thread_channel=None):
         try:
             if os.path.exists(edited_path): os.remove(edited_path)
         except Exception: pass
-        return "Image edited!"
+        return t("media.image_edited")
 
     # ── FLUX Kontext editing (FALLBACK) — needs VAE + CLIP + T5 ──
     flux_dir = SD_FLUX_DIR
@@ -4319,7 +4323,7 @@ def edit_image(instruction, reference_path, msg_obj=None, thread_channel=None):
         if os.path.exists(edited_path): os.remove(edited_path)
         if os.path.exists(resized_path) and resized_path != reference_path: os.remove(resized_path)
     except Exception: pass
-    return "Image edited!"
+    return t("media.image_edited")
 
 
 def upscale_image(image_path, msg_obj=None, thread_channel=None):
@@ -4347,9 +4351,9 @@ def upscale_image(image_path, msg_obj=None, thread_channel=None):
         elapsed = time.time() - start
         log(f"  Upscaled in {elapsed:.0f}s")
         if thread_channel:
-            discord_send_file_to_channel(thread_channel, "🔍 Upscaled 4x", upscaled_path)
+            discord_send_file_to_channel(thread_channel, t("media.upscaled"), upscaled_path)
         elif msg_obj:
-            discord_send_attachment(msg_obj, "🔍 Upscaled 4x", upscaled_path)
+            discord_send_attachment(msg_obj, t("media.upscaled"), upscaled_path)
     else:
         log(f"  Upscale failed: {up_proc.stderr[:200]}")
     log("  Restarting llama-swap...")
@@ -4358,7 +4362,7 @@ def upscale_image(image_path, msg_obj=None, thread_channel=None):
     try:
         if os.path.exists(upscaled_path): os.remove(upscaled_path)
     except Exception: pass
-    return "Image upscaled!" if (up_proc.returncode == 0 and os.path.exists(upscaled_path)) else "🦞 Upscale failed."
+    return t("media.image_upscaled") if (up_proc.returncode == 0 and os.path.exists(upscaled_path)) else t("media.upscale_failed")
 
 
 def generate_video(prompt, msg_obj=None, thread_channel=None, input_image=None):
@@ -4503,7 +4507,7 @@ def generate_video(prompt, msg_obj=None, thread_channel=None, input_image=None):
         if os.path.exists(SD_VIDEO_OUTPUT): os.remove(SD_VIDEO_OUTPUT)
         if os.path.exists(SD_VIDEO_MP4): os.remove(SD_VIDEO_MP4)
     except Exception: pass
-    return "Video sent!"
+    return t("media.video_sent")
 
 # ─── Main ───────────────────────────────────────────────────────────────────
 def main():

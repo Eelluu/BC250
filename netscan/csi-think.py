@@ -667,7 +667,7 @@ Industry news:
 
 Be SPECIFIC — name patches, drivers, sensor models, register details, DT properties.
 Reference specific NVIDIA forum posts and kernel patches discussed above.
-Target: 600-800 words. English only."""
+Target: 600-800 words."""
 
     return system, user
 
@@ -816,7 +816,7 @@ Create a CSI CAMERA INTELLIGENCE BRIEF:
    Items to monitor over the next 1-2 weeks.
    Merge windows, conferences, driver releases.
 
-Target: 500-700 words. English only."""
+Target: 500-700 words."""
 
     log("\n── Running summary analysis (chain-of-thought) ──")
     summary = call_ollama(system, user, temperature=0.4, max_tokens=4000, think=True)

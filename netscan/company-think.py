@@ -846,7 +846,7 @@ Perform a FOCUSED DEEP ANALYSIS on {focus_label}:
 
 Be SPECIFIC — name events, dates, people, products, technologies when possible.
 Go DEEPER than a general overview. Provide actionable intelligence.
-Target: 500-700 words. English only."""
+Target: 500-700 words."""
 
         return system, user
 
@@ -902,7 +902,7 @@ Perform a DEEP CORPORATE STRATEGY ANALYSIS:
    Geopolitical risks, technology risks, execution risks.
 
 Be SPECIFIC — name events, dates, people, products when possible.
-Target: 600-800 words. English only."""
+Target: 600-800 words."""
 
     return system, user
 
@@ -1090,7 +1090,7 @@ Create a CORPORATE INTELLIGENCE EXECUTIVE BRIEF:
 7. WATCHLIST UPDATES
    Companies to watch more closely this week and why.
 
-Target: 600-900 words. English only."""
+Target: 600-900 words."""
 
     log("\n── Running summary analysis (chain-of-thought) ──")
     summary = call_ollama(system, user, temperature=0.4, max_tokens=5000, think=True)

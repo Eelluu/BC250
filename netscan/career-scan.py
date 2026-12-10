@@ -914,7 +914,7 @@ Layoffs at target companies, deadline-sensitive opportunities.
 📋 FULL SCAN SUMMARY
 X companies scanned, Y pages fetched, Z potential matches found.
 
-Be concise. Use emoji. English only. Under 600 words.
+Be concise. Use emoji. Under 600 words.
 """
 
 

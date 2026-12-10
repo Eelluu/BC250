@@ -131,6 +131,7 @@
   "media.image_sent": "Image envoyée !",
   "media.image_edited": "Image modifiée !",
   "media.upscaled": "🔍 Agrandie 4x",
+  "media.image_upscaled": "Image agrandie !",
   "media.video_sent": "Vidéo envoyée !",
   "media.upscale_failed": "🦞 Échec de l'agrandissement."
 }

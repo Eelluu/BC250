@@ -109,7 +109,6 @@ STRUCTURE:
 5. SOURCES: List the actual URLs or sources found in the search data.
 
 STYLE: Engaging, mysterious, and clear.
-LANGUAGE: Spanish (Español).
 """
 
     user_prompt = f"TOPIC: {topic_title}\n\nSEARCH DATA FOR GROUNDING:\n{search_context}"

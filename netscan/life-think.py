@@ -490,7 +490,7 @@ SYNTHESIZE a cross-domain strategic career brief:
 6. IMMEDIATE ACTIONS (top 3-5 specific, dated recommendations)
    What to do this week. Be specific: apply to X, reach out to Y, learn Z.
 
-Target: 800-1000 words. Chain-of-thought reasoning. English only.""")
+Target: 800-1000 words. Chain-of-thought reasoning.""")
 
     user = "\n".join(prompt_parts)
 
@@ -783,7 +783,7 @@ GENERATE A COMPREHENSIVE LIFE ADVISOR BRIEFING:
    Day-by-day specific actions for the coming week.
    Priority-ordered, with estimated time investment each.
 
-Be specific, data-driven, and actionable. 1000-1500 words. English only.""")
+Be specific, data-driven, and actionable. 1000-1500 words.""")
 
     user_prompt = "\n".join(prompt_sections)
     log(f"  Prompt size: {len(user_prompt)} chars")

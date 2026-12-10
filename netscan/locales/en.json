@@ -131,6 +131,7 @@
   "media.image_sent": "Image sent!",
   "media.image_edited": "Image edited!",
   "media.upscaled": "🔍 Upscaled 4x",
+  "media.image_upscaled": "Image upscaled!",
   "media.video_sent": "Video sent!",
   "media.upscale_failed": "🦞 Upscale failed."
 }

@@ -113,7 +113,6 @@ STRUCTURE:
 5. PRICING & MONETIZATION: Detailed pricing tiers (Freemium, Pro, Enterprise).
 
 STYLE: Business-focused, strategic, and technical.
-LANGUAGE: Spanish (Español).
 """
 
         blueprint = call_llm(system_prompt_blueprint, f"SaaS IDEA: {item['name']} - {item['description']}", temperature=0.3, max_tokens=5000)

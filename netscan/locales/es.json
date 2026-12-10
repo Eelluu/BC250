@@ -131,6 +131,7 @@
   "media.image_sent": "¡Imagen enviada!",
   "media.image_edited": "¡Imagen editada!",
   "media.upscaled": "🔍 Escalada 4x",
+  "media.image_upscaled": "¡Imagen escalada!",
   "media.video_sent": "¡Vídeo enviado!",
   "media.upscale_failed": "🦞 El escalado falló."
 }

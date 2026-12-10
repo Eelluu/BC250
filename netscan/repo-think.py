@@ -413,7 +413,7 @@ Specific, detailed contribution opportunities in this focus area:
 ### Emerging Patterns & Predictions
 Based on the activity pattern, what direction is {focus_name} heading? What to prepare for in the next 3-6 months?
 
-Be very technical, cite specific items, and provide actionable intelligence. Write in English only."""
+Be very technical, cite specific items, and provide actionable intelligence. Write in"""
 
     return f"""You are a senior open-source software engineer analyzing the {repo_name} project ({repo_type} repository at {web_url}).
 
@@ -452,7 +452,7 @@ Based on the web search results and your knowledge, suggest 2-3 related or compe
 ### Action Items
 Top 3 specific actions the user should take right now based on this analysis.
 
-Be specific, cite issue/MR numbers, and provide actionable intelligence. Write in English only."""
+Be specific, cite issue/MR numbers, and provide actionable intelligence. Write in"""
 
 
 def get_summary_prompt(repo_analyses):
@@ -488,7 +488,7 @@ New areas, projects, or niches opening up based on the combined intelligence.
 ### Project Health Scorecard
 Brief status for each tracked project: activity level (high/medium/low), community engagement, momentum direction (up/stable/down).
 
-Be concise, data-driven, and focus on actionable cross-project intelligence. Write in English only."""
+Be concise, data-driven, and focus on actionable cross-project intelligence. Write in"""
 
 
 def think_one_repo(repo_id, focus=None, mode="full"):

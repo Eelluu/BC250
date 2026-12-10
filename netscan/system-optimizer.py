@@ -70,7 +70,7 @@ TASKS:
 3. Recommend 1 new feature or Job that would add massive value.
 4. Check if current LLM models are still the best choice.
 
-Output a high-level Markdown report in Spanish. Be technical and precise.
+Output a high-level Markdown report. Be technical and precise.
 """
 
     proposal = call_llm(system_prompt.format(logs=logs, jobs=jobs, search_context=search_context), "Analyze my system.")
