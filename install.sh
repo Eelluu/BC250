@@ -569,7 +569,20 @@ install_preonstar() {
         log_info "No model at ${dir} (download skipped)."
     fi
 
-    # 7. Runtime helper (status / unload / solo bench). Optional: install.sh may
+    # 7. Smart mode is the programming mode, so PreonStar is its natural model:
+    # set LLM_SMART_MODEL when it is still empty (never overwrite a choice).
+    if [[ "$_wired" == "1" ]] && [[ -f "${NETSCAN_DIR}/.env" ]]; then
+        local _cur_smart
+        _cur_smart=$(env_get LLM_SMART_MODEL)
+        if [[ -z "$_cur_smart" ]]; then
+            env_key_set LLM_SMART_MODEL "$key"
+            log_ok "LLM_SMART_MODEL = ${key} (smart mode now preloads it)"
+        elif [[ "$_cur_smart" != "$key" ]]; then
+            log_info "LLM_SMART_MODEL keeps its value: ${_cur_smart}"
+        fi
+    fi
+
+    # 8. Runtime helper (status / unload / solo bench). Optional: install.sh may
     # be run from a checkout that predates it.
     if [[ -f "${SCRIPT_DIR}/scripts/preonstar-ctl.sh" ]]; then
         mkdir -p /usr/local/bin
@@ -616,6 +629,19 @@ env_get() {
     line=${line#\"}
     line=${line%\"}
     printf '%s' "$line"
+}
+
+# Set KEY="value" in .env, appending when the key does not exist. sed -i only
+# replaces existing lines, so an .env written by an older template used to
+# swallow the role silently (LLM_SMART_MODEL was the usual victim).
+env_key_set() {
+    local key="$1" value="$2" file="${NETSCAN_DIR}/.env"
+    [[ -f "$file" ]] || return 0
+    if grep -qE "^${key}=" "$file" 2>/dev/null; then
+        sed -i "s|^${key}=.*|${key}=\"$(sed_repl_escape "$value")\"|" "$file"
+    else
+        printf '%s="%s"\n' "$key" "$value" >> "$file"
+    fi
 }
 
 # Merge a freshly rendered .env template into the existing file instead of
@@ -1327,7 +1353,8 @@ YAMLEOF
     echo "  7. 💤 MODE SWITCHING (from Discord)"
     echo "     'dormir' / 'bot off' / 'apagar bot'  → Free VRAM, stop llama-swap"
     echo "     'despertar' / 'bot on' / 'activar bot'  → Reload LLM, resume bot"
-    echo "     'inteligente' / 'smart mode'         → Smart mode (potent model, pause cron)"
+    echo "     'inteligente' / 'smart mode'         → Loads LLM_SMART_MODEL (e.g. PreonStar 150K) and pauses cron"
+    echo "     'asistente' / 'normal mode'          → Back to LLM_MODEL, cron resumes"
     echo "     'asistente'                          → Normal mode (resume everything)"
     echo ""
     echo "  7b. / SLASH COMMANDS (type '/' in Discord — deterministic, no LLM needed)"
@@ -1775,13 +1802,13 @@ EOF
         fi
         if [[ -f "${NETSCAN_DIR}/.env" ]]; then
             if [[ -n "${llm_model:-}" ]]; then
-                sed -i "s|^LLM_MODEL=.*|LLM_MODEL=\"$(sed_repl_escape "$llm_model")\"|" "${NETSCAN_DIR}/.env"
+                env_key_set LLM_MODEL "$llm_model"
             fi
             if [[ -n "${llm_fallback:-}" ]]; then
-                sed -i "s|^LLM_FALLBACK_MODEL=.*|LLM_FALLBACK_MODEL=\"$(sed_repl_escape "$llm_fallback")\"|" "${NETSCAN_DIR}/.env"
+                env_key_set LLM_FALLBACK_MODEL "$llm_fallback"
             fi
             if [[ -n "${llm_smart:-}" ]]; then
-                sed -i "s|^LLM_SMART_MODEL=.*|LLM_SMART_MODEL=\"$(sed_repl_escape "$llm_smart")\"|" "${NETSCAN_DIR}/.env"
+                env_key_set LLM_SMART_MODEL "$llm_smart"
             fi
         else
             log_warn "${NETSCAN_DIR}/.env not found — creating a minimal one with the LLM roles."

@@ -113,6 +113,10 @@ preonstar-ctl status                 # estado del motor y del modelo
 preonstar-ctl solo                   # prueba aislada: para llama-swap y usa p36 en :8080
 preonstar-ctl swap                   # vuelve a llama-swap
 ```
+En el bot, `install.sh preonstar` pone `LLM_SMART_MODEL` a ese modelo (si estaba vacío), así que
+**modo inteligente** lo carga y lo deja residente con 150K + MTP para programar; **asistente**
+vuelve al modelo ligero. También puedes asignarlo a mano con `install.sh configure-models` (rol `s`).
+
 Ojo: es **alpha** y cada variante ocupa ~23 GB. La BCQ **no** es un GGUF: no la cargues con
 `llama-server` (solo `p36-server` la entiende).
 

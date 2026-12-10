@@ -60,6 +60,10 @@ DISCORD_OWNER_ID = int(os.environ.get('DISCORD_OWNER_ID') or 0)
 # .strip() + 'or' so an EMPTY LLM_MODEL in .env falls back to the default instead of
 # sending a blank model name to llama-swap (which 404s).
 SIGNAL_CHAT_MODEL = os.environ.get("LLM_MODEL", "").strip() or "gemma4-12b-q3"
+# Smart mode ('inteligente') is the programming mode: it leaves this model
+# resident so llama-swap does not unload it between prompts. Empty = keep
+# LLM_MODEL loaded, i.e. the old pause-only behaviour.
+SIGNAL_SMART_MODEL = os.environ.get("LLM_SMART_MODEL", "").strip()
 SIGNAL_CHAT_MAX_EXEC = 15
 SIGNAL_EXEC_TIMEOUT_S = 30
 SIGNAL_LLM_TIMEOUT_S = 900
@@ -543,6 +547,9 @@ def check_llm_model_config():
             f" restart queue-runner.")
     else:
         log(f"  ✓ LLM_MODEL '{SIGNAL_CHAT_MODEL}' found in llama-swap")
+    if SIGNAL_SMART_MODEL and SIGNAL_SMART_MODEL not in ids:
+        log(f"  ⚠️ LLM_SMART_MODEL='{SIGNAL_SMART_MODEL}' is NOT in llama-swap "
+            f"(available: {', '.join(ids)}) - smart mode will keep LLM_MODEL loaded")
 
 def is_useful_time():
     hour = datetime.now().hour
@@ -562,6 +569,72 @@ def wait_for_llm(max_wait_s=300):
         total += wait
         wait = min(wait * 2, 60)
     return is_llm_healthy()
+
+# ─── Mode warm-up ───────────────────────────────────────────────────────────
+# llama-swap loads a model on the first request, and that first request pays the
+# whole load (12 GiB for the BCQ Qwen4). Smart mode is meant to be left ready for
+# programming, so entering it warms LLM_SMART_MODEL instead of waiting for the
+# first prompt. A one-token request is enough: llama-swap starts the model and
+# proxies. Runs in a daemon thread, never on the Discord event loop.
+_warm_lock = threading.Lock()
+
+def warm_llm_model(model, reason=""):
+    """Block until `model` is resident, or log why it could not be loaded."""
+    model = (model or "").strip()
+    if not model:
+        return
+    # After 'despertar' the service may still be starting; give it a moment.
+    waited = 0
+    while waited < 60 and not is_llm_healthy():
+        time.sleep(2)
+        waited += 2
+    if _job_active:
+        log(f"  WARM: skipped '{model}' ({reason}) - a job is using the GPU")
+        return
+    payload = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 1,
+        "stream": False,
+    }).encode("utf-8")
+    req = urllib.request.Request(f"{LLM_URL}/chat/completions", data=payload,
+                                 headers={"Content-Type": "application/json"})
+    started = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=SIGNAL_LLM_TIMEOUT_S) as resp:
+            resp.read()
+        log(f"  WARM: '{model}' resident in {time.time() - started:.1f}s ({reason})")
+    except Exception as e:
+        log(f"  WARM: could not load '{model}' ({reason}): {e}")
+
+def start_warm(model, reason=""):
+    """Fire-and-forget warm-up; one in flight at a time."""
+    if not (model or "").strip():
+        return
+    if not _warm_lock.acquire(blocking=False):
+        log("  WARM: previous load still in progress - skipping")
+        return
+    def _run():
+        try:
+            warm_llm_model(model, reason)
+        finally:
+            _warm_lock.release()
+    threading.Thread(target=_run, name="warm-llm", daemon=True).start()
+
+def _warm_for_mode(target):
+    """Leave the right model resident after a mode switch.
+
+    smart -> LLM_SMART_MODEL (e.g. Qwen4 BCQ at 150K + MTP for coding)
+    assistant -> LLM_MODEL (the light daily model)
+    sleep -> nothing; llama-swap is stopped and VRAM is freed.
+    """
+    if target == "smart":
+        if not SIGNAL_SMART_MODEL:
+            log("  WARM: LLM_SMART_MODEL is empty - smart mode keeps LLM_MODEL loaded")
+            return
+        start_warm(SIGNAL_SMART_MODEL, "smart mode")
+    elif target == "assistant":
+        start_warm(SIGNAL_CHAT_MODEL, "assistant mode")
 
 def is_gpu_idle():
     try:
@@ -833,9 +906,14 @@ class DiscordBot(discord.Client):
             if kw in text_lower:
                 if _current_mode != 'smart':
                     _current_mode = 'smart'
+                    # Coming from sleep, llama-swap is stopped: start it before
+                    # the warm request (idempotent when it is already running).
+                    subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
+                    _warm_for_mode('smart')
                     log(f"  MODE SWITCH: → SMART (keyword: '{kw}')")
                     await message.channel.send(
-                        f"🧠 **Modo Inteligente activado** — Modelo potente cargado.\n"
+                        f"🧠 **Modo Inteligente activado** — `{SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL}`"
+                        f"{' (cargando)' if SIGNAL_SMART_MODEL else ' (sin cambio)'}.\n"
                         f"Los cron jobs están pausados. Accede al LLM desde tu portátil:\n"
                         f"`http://server-ip:8080/v1`\n"
                         f"Para volver al modo asistente, escribe: **{MODE_ASSISTANT_KEYWORDS[0]}**"
@@ -849,6 +927,7 @@ class DiscordBot(discord.Client):
                     log(f"  MODE SWITCH: → ASSISTANT (keyword: '{kw}')")
                     # Start llama-swap if coming from sleep
                     subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
+                    _warm_for_mode('assistant')
                     await message.channel.send(
                         f"🦞 **Modo Asistente reanudado** — Modelo ligero activo, cron jobs reanudados."
                     )
@@ -871,6 +950,7 @@ class DiscordBot(discord.Client):
                     _current_mode = 'assistant'
                     log(f"  MODE SWITCH: → WAKE/ASSISTANT (keyword: '{kw}') — starting llama-swap")
                     subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
+                    _warm_for_mode('assistant')
                     await message.channel.send(
                         f"☀️ **Despertar** — llama-swap arrancado, modelo cargado en VRAM."
                     )
@@ -1296,7 +1376,7 @@ def _status_text():
         healthy = 'n/d'
     return "\n".join([
         f"**Modo:** {_current_mode}",
-        f"**Modelo chat:** `{SIGNAL_CHAT_MODEL}`",
+        f"**Modelo chat:** `{(SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL) if _current_mode == 'smart' else SIGNAL_CHAT_MODEL}`",
         f"**Modelo imagen:** `{SD_IMAGE_MODEL}`",
         f"**Streaming:** {'on' if CHAT_STREAMING else 'off'}",
         f"**Job activo:** {'sí' if _job_active else 'no'}",
@@ -1322,7 +1402,9 @@ def _apply_mode_request(value):
         subprocess.run(["rc-service", "llama-swap", "stop"], capture_output=True)
     else:
         subprocess.run(["rc-service", "llama-swap", "start"], capture_output=True)
-    return f"Modo cambiado a **{value}**."
+        _warm_for_mode(target)
+    active = (SIGNAL_SMART_MODEL or SIGNAL_CHAT_MODEL) if target == 'smart' else SIGNAL_CHAT_MODEL
+    return f"Modo cambiado a **{value}** (modelo `{active}`)."
 
 
 def _forget_pref(key):
