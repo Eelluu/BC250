@@ -194,6 +194,103 @@ install_searxng() {
     return 0
 }
 
+# ─── Optional: PreonStar (p36) ───────────────────────────────────────────────
+# A Vulkan engine tuned on this board (fork of q36) that runs a 35B MoE with
+# sparse attention, so ~123K of context fit where llama.cpp manages 64K on the
+# same memory. Off by default: alpha software, its own tree, ~23 GB model, and
+# it sits NEXT TO llama.cpp as one more llama-swap profile, never replacing it.
+P36_DIR="${P36_DIR:-/opt/preonstar}"
+P36_MODEL="${P36_MODEL:-${P36_DIR}/models/qwen4-bcq}"
+
+p36_profile_block() {
+    cat <<EOF
+  Qwen4-35B-A3B-abliterated-BCQ:
+    aliases: ["Qwen4-35B-A3B-abliterated-BCQ.gguf", "qwen4-bcq"]
+    # 65536 with q4_0 KV is the safe default with MTP on. The engine's own
+    # table says ~80-96K with Q8/Q4 KV and ~120-140K with q4_0/q4_0, and a
+    # needle test passed at 123K - but every extra token is KV you cannot get
+    # back, so raise --ctx only after watching memory under real load.
+    cmd: ${P36_DIR}/p36-server --vulkan -m ${P36_MODEL} --ctx 65536 -ctk q4_0 -ctv q4_0 --mtp-draft 5 --mtp-margin 1.0 --kv-disk-dir ${P36_DIR}/kv --kv-disk-space-mb 8192 --kv-system-checkpoint --prefill-chunk 1024 --host 127.0.0.1 --port \${PORT}
+    ttl: 600
+EOF
+}
+
+install_preonstar() {
+    log_info "Setting up PreonStar (p36), the optional BC-250 engine..."
+
+    if ! command -v cc >/dev/null 2>&1 || ! command -v glslangValidator >/dev/null 2>&1; then
+        log_info "Installing build dependencies for PreonStar..."
+        apk add --no-cache build-base glslang vulkan-headers vulkan-loader-dev git >/dev/null 2>&1 || true
+    fi
+
+    mkdir -p "$(dirname "$P36_DIR")"
+    if [[ ! -d "${P36_DIR}/.git" ]]; then
+        git clone --depth 1 https://github.com/Trecto34/PreonStar.git "$P36_DIR" \
+            || { log_warn "Could not clone PreonStar; skipping."; return 0; }
+    else
+        log_info "PreonStar already checked out in ${P36_DIR} (not updating it)."
+    fi
+
+    if [[ ! -x "${P36_DIR}/p36-server" ]]; then
+        log_info "Building PreonStar for the BC-250 (Vulkan)..."
+        if ! ( cd "$P36_DIR" && make vulkan-bc250 -j"$(nproc)" ); then
+            log_warn "PreonStar did not build; llama.cpp stays as the engine."
+            return 0
+        fi
+        log_ok "PreonStar built: ${P36_DIR}/p36-server"
+    else
+        log_ok "PreonStar already built: ${P36_DIR}/p36-server"
+    fi
+
+    # BCQ is a directory (manifest + per-layer expert blobs + a 10 GiB mmap'd
+    # n-gram table), which is why it gets its own folder instead of a .gguf file
+    # in /opt/llama-models.
+    if [[ -d "$P36_MODEL" && -n "$(ls -A "$P36_MODEL" 2>/dev/null)" ]]; then
+        log_ok "Qwen4 BCQ model present: ${P36_MODEL}"
+    elif [[ -t 0 ]]; then
+        if prompt_yn "Download the Qwen4-35B-A3B abliterated BCQ model (~23 GB)?" n; then
+            mkdir -p "$P36_MODEL"
+            if command -v hf >/dev/null 2>&1; then
+                hf download Trecto/Qwen4-35B-A3B-abliterated-BCQ --local-dir "$P36_MODEL" \
+                    || log_warn "Download failed; retry later with '${0} preonstar'."
+            else
+                log_warn "No 'hf' CLI found; download the repo manually with huggingface_hub."
+            fi
+        fi
+    else
+        log_info "Non-interactive: not downloading the model into ${P36_MODEL}."
+    fi
+
+    add_p36_profile
+}
+
+# Register the engine as one more llama-swap model, following the same rules as
+# the model menu: append, never rewrite, never duplicate a key, validate first.
+add_p36_profile() {
+    local cfg=/opt/llama-swap/config.yaml
+    [[ -f "$cfg" ]] || { log_info "No llama-swap config; not registering PreonStar."; return 0; }
+    if grep -qxF "  Qwen4-35B-A3B-abliterated-BCQ:" "$cfg"; then
+        log_info "llama-swap already has the PreonStar profile."
+        return 0
+    fi
+    if [[ ! -d "$P36_MODEL" || ! -x "${P36_DIR}/p36-server" ]]; then
+        log_warn "PreonStar server or model missing; not registering it in llama-swap."
+        return 0
+    fi
+    cp -a "$cfg" "${cfg}.bak-$(date +%Y%m%d-%H%M%S)"
+    { printf '\n'; p36_profile_block; } >> "$cfg"
+    if python3 - "$cfg" <<'PY' >/dev/null 2>&1
+import sys, yaml
+yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+PY
+    then
+        log_ok "Registered in llama-swap; restart it: rc-service llama-swap restart"
+    else
+        log_warn "The config did not validate; restoring the backup."
+        cp -a "$(ls -1t "${cfg}".bak-* | head -1)" "$cfg"
+    fi
+}
+
 # ─── llama.cpp fork selection ────────────────────────────────────────────────
 # Ask which llama.cpp source to build: TurboQuant fork (default), mainline
 # ggml-org/llama.cpp, or bee llama.cpp. Sets the LLAMA_FORK_NAME /
@@ -930,6 +1027,20 @@ YAMLEOF
         fi
     else
         log_info "Skipping SearXNG (--no-searxng). Jobs will use ddgr."
+    fi
+
+    # ── 13. Optional: PreonStar engine ──
+    # Off unless asked for, and never in an unattended install: alpha software,
+    # ~23 GB of model, and it is an addition to llama.cpp rather than a switch.
+    local _want_p36=0
+    for _arg in "$@"; do
+        if [[ "$_arg" == "--preonstar" ]]; then _want_p36=1; fi
+    done
+    if [[ "$_want_p36" == "1" ]]; then
+        install_preonstar
+    elif [[ -t 0 ]]; then
+        prompt_yn "Also install PreonStar? (optional BC-250 engine: 35B MoE with ~128K ctx, ~23 GB model)" n \
+            && install_preonstar
     fi
 
     log_info ""
@@ -2242,6 +2353,9 @@ Commands:
   webui [port] Launch temporary web configuration UI (default port 8888, auto-shutdown after 30 min).
   searxng      Manage the optional local SearXNG search service (podman container,
                localhost only): check|up|down|status|test|logs|boot.
+  preonstar    Optional engine (PreonStar/p36) for the Qwen4-35B-A3B BCQ model:
+               build it, download the model (~23 GB) and register it in llama-swap.
+               Usage: preonstar [install|status]. Also: install --preonstar
   help         Show this help.
 
 Examples:
@@ -2332,6 +2446,37 @@ cmd_searxng() {
     exec sh "$setup" "${@:-status}"
 }
 
+# ─── Subcommand: preonstar ───────────────────────────────────────────────────
+cmd_preonstar() {
+    shift
+    case "${1:-install}" in
+        install|build|update)
+            install_preonstar
+            ;;
+        status)
+            if [[ -x "${P36_DIR}/p36-server" ]]; then
+                log_ok "PreonStar built: ${P36_DIR}/p36-server"
+            else
+                log_warn "PreonStar is not built in ${P36_DIR}."
+            fi
+            if [[ -d "$P36_MODEL" && -n "$(ls -A "$P36_MODEL" 2>/dev/null)" ]]; then
+                log_info "Model: ${P36_MODEL} ($(du -sh "$P36_MODEL" 2>/dev/null | cut -f1))"
+            else
+                log_info "Model not downloaded: ${P36_MODEL}"
+            fi
+            if [[ -f /opt/llama-swap/config.yaml ]] && grep -qxF "  Qwen4-35B-A3B-abliterated-BCQ:" /opt/llama-swap/config.yaml; then
+                log_info "llama-swap: registered (Qwen4-35B-A3B-abliterated-BCQ)"
+            else
+                log_info "llama-swap: not registered"
+            fi
+            ;;
+        *)
+            log_err "Usage: ${0} preonstar [install|status]"
+            exit 1
+            ;;
+    esac
+}
+
 main() {
     case "${1:-help}" in
         install)   cmd_install "$@";;
@@ -2344,6 +2489,7 @@ main() {
         models)    cmd_models "$@";;
         webui)     cmd_webui "$@";;
         searxng)   cmd_searxng "$@";;
+        preonstar) cmd_preonstar "$@";;
         help|--help|-h) cmd_help;;
         *)
             log_err "Unknown command: ${1}"
