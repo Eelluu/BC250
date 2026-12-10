@@ -1262,14 +1262,14 @@ Published once per process at login. A guild sync (`DISCORD_GUILD_ID`) appears i
 
 | Command | What it does |
 |---------|--------------|
-| `/estado` | Mode, chat model, streaming state, active job, chat queue, deferred media, pending approvals, llama-swap health, available models |
-| `/modo <asistente\|inteligente\|dormir>` | Switch mode deterministically (same effect as the keywords in §5.12, without the guessing) |
-| `/imagen <prompt>` | Generate an image in a new thread |
-| `/investigar <consulta>` | Deep-research session in a new thread |
-| `/olvidar <clave>` | Delete a saved preference |
-| `/ayuda` | Command list |
+| `/status` | Mode, chat model, streaming state, active job, chat queue, deferred media, pending approvals, llama-swap health, available models |
+| `/mode <asistente\|inteligente\|dormir>` | Switch mode deterministically (same effect as the keywords in §5.12, without the guessing) |
+| `/image <prompt>` | Generate an image in a new thread |
+| `/research <consulta>` | Deep-research session in a new thread |
+| `/forget <clave>` | Delete a saved preference |
+| `/help` | Command list |
 
-Heavy commands never run on the Discord event loop: `/imagen` and `/investigar` defer the interaction and hand the work to the chat worker thread (§5.3), so a one-minute image or a thirty-minute research session cannot freeze the bot.
+Heavy commands never run on the Discord event loop: `/image` and `/research` defer the interaction and hand the work to the chat worker thread (§5.3), so a one-minute image or a thirty-minute research session cannot freeze the bot.
 
 ### 5.3 Chat architecture
 
@@ -1338,14 +1338,14 @@ Both arrive as a Discord embed with **Aprobar / Rechazar / Preguntar** buttons. 
 
 ### 5.5 Image, video and upscale via chat
 
-Ask in the thread, or use `/imagen <prompt>`. The model emits `EXEC: generate-image <prompt>` (or `edit-image`, `upscale-image`, `generate-video`) and queue-runner handles it synchronously:
+Ask in the thread, or use `/image <prompt>`. The model emits `EXEC: generate-image <prompt>` (or `edit-image`, `upscale-image`, `generate-video`) and queue-runner handles it synchronously:
 
 1. Stop llama-swap — the diffusion model needs the VRAM
 2. Run `sd-cli` with the preferred image model (§6.1: Z-Image Turbo, else Qwen-Image 2.1, else HiDream-O1, else FLUX)
 3. Send the image into the thread, plus a 4× ESRGAN upscale (skipped for Z-Image, which already renders at 1024)
 4. Restart llama-swap and wait for the LLM to answer again
 
-**Model per request:** `SD_IMAGE_MODEL` (`.env`) sets the default; `auto` prefers **Z-Image Turbo** when its files are present. `/imagen` takes an optional `modelo` argument (`auto`, `zimage`, `qwen`, `hidream`, `flux2`) and, in plain chat, a leading `@zimage` / `@qwen` / `@hidream` in the prompt forces one. Asking for a model whose files are missing reports it instead of silently swapping in another.
+**Model per request:** `SD_IMAGE_MODEL` (`.env`) sets the default; `auto` prefers **Z-Image Turbo** when its files are present. `/image` takes an optional `modelo` argument (`auto`, `zimage`, `qwen`, `hidream`, `flux2`) and, in plain chat, a leading `@zimage` / `@qwen` / `@hidream` in the prompt forces one. Asking for a model whose files are missing reports it instead of silently swapping in another.
 
 The bot cannot chat while this runs, which is exactly why media work is refused or deferred whenever a cron job is active (§5.3) rather than stopping llama-swap underneath it.
 
@@ -1519,7 +1519,7 @@ The chat model is `LLM_MODEL` in `.env`, and it must match a name in `llama-swap
 
 ### 5.12 Modes — assistant, smart, sleep
 
-Three modes, switchable by keyword in chat or deterministically with `/modo`:
+Three modes, switchable by keyword in chat or deterministically with `/mode`:
 
 | Mode | Effect |
 |------|--------|
@@ -1531,7 +1531,7 @@ Jobs are also paused during `USEFUL_HOURS_START`–`USEFUL_HOURS_END` (default 0
 
 ### 5.13 Research agent
 
-`/investigar <consulta>` (or a phrase like "investiga…") hands the question to `research_agent.py`, a multi-step loop with its own tool set: `web_search` (DuckDuckGo via `ddgr`), `web_fetch`, `run_cmd`, `read_file`, `write_file`, `list_dir`. Up to 30 steps / 30 minutes, with progress reported into the thread and a step-by-step summary at the end.
+`/research <consulta>` (or a phrase like "investiga…") hands the question to `research_agent.py`, a multi-step loop with its own tool set: `web_search` (DuckDuckGo via `ddgr`), `web_fetch`, `run_cmd`, `read_file`, `write_file`, `list_dir`. Up to 30 steps / 30 minutes, with progress reported into the thread and a step-by-step summary at the end.
 
 Two guardrails matter here. Commands that are not on the safe list run inside a [bubblewrap](https://github.com/containers/bubblewrap) sandbox — read-only system dirs, a writable work directory, isolated PID/IPC/UTS and network namespaces — and each session lives in its own directory under `data/research/`, cleaned up after 24 h. The prompt also enforces cross-referencing: a fact is not to be stated from a single source, and technical claims must be checked against official documentation, not blog posts.
 

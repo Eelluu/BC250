@@ -4,6 +4,7 @@
 150-$-AMD-BC-250** — Alpine Linux, OpenRC, llama.cpp (Vulkan), llama-swap, optional PreonStar (BCQ).
 
 > Andere Sprachen: [English](Readme.md) · [Español](Readme.es.md) · [Français](Readme.fr.md)
+> Vollständiges Handbuch auf Deutsch: [Readme.de.full.md](Readme.de.full.md)
 
 ---
 

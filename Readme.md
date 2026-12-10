@@ -5,7 +5,7 @@
 
 > Other languages: [Español](Readme.es.md) · [Deutsch](Readme.de.md) · [Français](Readme.fr.md)
 > Full manual (hardware, BIOS, CU unlock, benchmarks, model catalogue):
-> [English](Readme.en.full.md) · [Français](Readme.fr.full.md)
+> [English](Readme.en.full.md) · [Deutsch](Readme.de.full.md) · [Français](Readme.fr.full.md)
 
 ---
 
@@ -163,6 +163,7 @@ exchange is usually memory pressure/fork failure, not SSH.
 
 - [Readme.en.full.md](Readme.en.full.md) — full English edition of the long manual (hardware,
   BIOS, CU unlock, benchmarks, model catalogue).
+- [Readme.de.full.md](Readme.de.full.md) — full German edition of the long manual.
 - [Readme.fr.full.md](Readme.fr.full.md) — full French edition of the long manual.
 - [Readme.es.md](Readme.es.md) — full Spanish manual (hardware, BIOS, CU unlock, benchmarks,
   model catalogue). The most detailed reference.
