@@ -41,6 +41,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from llm_sanitize import call_llm, extract_json  # noqa: E402
+from i18n import t, language_directive  # noqa: E402
 
 # ─── Config ───
 DATA_DIR = Path(os.environ.get("MUSIC_DATA") or "/opt/netscan/data/music")
@@ -386,7 +387,7 @@ Each object must be:
   "reason": "Explain why this is safe for ads.",
   "genre": "This track's subgenre"
 }}
-If no 100% safe tracks are found, return []."""
+If no 100% safe tracks are found, return [].""" + "\n\n" + language_directive()
 
 
 SYSTEM_PROMPT = build_prompt()
@@ -485,7 +486,7 @@ def curate(results, llm=call_llm, data_dir=DATA_DIR, mix="coherent",
         if taste:
             log(f"{len(results)} candidates are already verified — asking the model "
                 f"about the music only, not the licences")
-            raw_reply = llm(TASTE_PROMPT,
+            raw_reply = llm(TASTE_PROMPT + "\n\n" + language_directive(),
                             f"Pool of {len(results)} tracks:\n{json.dumps(results, indent=2)}",
                             temperature=0.4, max_tokens=3000, think=False)
             try:
@@ -563,17 +564,17 @@ def pick_dominant_genre(tracks):
         return ((t.get("genre") or "").strip() or GENRE)
 
     counts = {}
-    for t in tracks:
-        g = norm(t)
+    for tr in tracks:
+        g = norm(tr)
         counts[g] = counts.get(g, 0) + 1
     # Deterministic tie-break: most common, then lexicographically first
     top_genre = max(counts, key=lambda g: (counts[g], g))
     top_n = counts[top_genre]
     if top_n >= 2 and top_n * 2 >= len(tracks):
-        kept = [t for t in tracks if norm(t) == top_genre]
+        kept = [tr for tr in tracks if norm(tr) == top_genre]
         if len(kept) != len(tracks):
-            print(f"  🎧 Coherente: {len(tracks)} → {len(kept)} pistas de "
-                  f"«{top_genre}» (se descartaron los otros subgéneros)")
+            print("  " + t("music.coherent", total=len(tracks),
+                           kept=len(kept), genre=top_genre))
         return top_genre, kept
     return top_genre, tracks
 
@@ -619,43 +620,42 @@ def write_report(tracks, genre_label=None, data_dir=DATA_DIR):
     report_path = data_dir / "latest-report.md"
     week = datetime.now().strftime("%Y-W%V")
     lines = [
-        f"🎵 **Música semanal — {genre_label or GENRE} (CC / royalty-free)**",
-        f"Semana {week} · {len(tracks)} pista(s) encontrada(s)",
+        t("music.title", genre=genre_label or GENRE),
+        t("music.week", week=week, n=len(tracks)),
         "",
     ]
     if not tracks:
-        lines.append("No se encontraron pistas 100% seguras para monetización "
-                     "esta semana.")
+        lines.append(t("music.none"))
     else:
         track_urls, other_urls = [], []
-        for i, t in enumerate(tracks, 1):
-            artist = (t.get("artist") or "?").strip()
-            title = (t.get("title") or "?").strip()
-            url = (t.get("url") or "").strip().replace('"', "")
-            lic = (t.get("license_type") or t.get("license") or "").strip()
+        for i, track in enumerate(tracks, 1):
+            artist = (track.get("artist") or "?").strip()
+            title = (track.get("title") or "?").strip()
+            url = (track.get("url") or "").strip().replace('"', "")
+            lic = (track.get("license_type") or track.get("license") or "").strip()
             kind = download_kind(url) if url else "unknown"
-            warning = {"set": "  ⚠️ playlist — no entra en la descarga automática",
-                       "profile": "  ⚠️ perfil, no es una pista",
-                       "unknown": "  ⚠️ enlace no reconocido"}.get(kind, "")
+            warning = {"set": t("music.warn.set"),
+                       "profile": t("music.warn.profile"),
+                       "unknown": t("music.warn.unknown")}.get(kind, "")
             # Jamendo flags worth seeing before downloading or uploading anything.
-            if t.get("download_allowed") is False:
-                warning += "  ⚠️ sin descarga directa (el artista no la permitió)"
-            if t.get("content_id_free") is False:
-                warning += "  ⚠️ puede activar Content ID en YouTube"
-            origin = {"jamendo": "· licencia verificada",
-                      "searxng": "· licencia inferida",
-                      "ddgr": "· licencia inferida"}.get(t.get("source") or "", "")
+            if track.get("download_allowed") is False:
+                warning += t("music.warn.no_download")
+            if track.get("content_id_free") is False:
+                warning += t("music.warn.content_id")
+            origin = {"jamendo": t("music.origin.verified"),
+                      "searxng": t("music.origin.inferred"),
+                      "ddgr": t("music.origin.inferred")}.get(track.get("source") or "", "")
             lines.append(f"{i}. **{artist}** — *{title}*"
                          + (f"  ({lic})" if lic else "")
                          + (f"  {origin}" if origin else "") + warning)
             if url:
                 # Jamendo hands over the audio file directly; prefer it for the
                 # download command and keep the page for attribution.
-                audio = (t.get("audio_url") or "").strip()
+                audio = (track.get("audio_url") or "").strip()
                 lines.append(f"   🔗 {url}" + (f"   ⬇️ {audio}" if audio else ""))
                 link = audio or url
                 (track_urls if download_kind(link) == "track" else other_urls).append(link)
-        lines += ["", "▶️ **Descarga todas de golpe** (revísalas antes de descargar):"]
+        lines += ["", t("music.download_all")]
         # Keep the command under ~1800 chars so the DM code block is never split
         # mid-line by the 2000-char Discord limit (many tracks would break it).
         prefix = "yt-dlp --extract-audio --audio-format mp3 --audio-quality 0"
@@ -668,12 +668,10 @@ def write_report(tracks, genre_label=None, data_dir=DATA_DIR):
             used += len(piece) + 1
         cmd = prefix + " " + " ".join(cmd_parts)
         if len(cmd_parts) < len(track_urls):
-            cmd += (f"\n# …y {len(track_urls) - len(cmd_parts)} pista(s) más — ver "
-                    f"informe completo en el servidor")
+            cmd += "\n" + t("music.more", n=len(track_urls) - len(cmd_parts))
         lines += ["```bash", cmd, "```"]
         if other_urls:
-            lines.append(f"_{len(other_urls)} enlace(s) son playlists o perfiles: "
-                         f"revísalos a mano antes de descargar nada._")
+            lines.append(t("music.other", n=len(other_urls)))
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report_path
 
@@ -865,7 +863,7 @@ def selftest():
     text_mixed = write_report(mixed, "Deep House", tmp).read_text(encoding="utf-8")
     ok &= '"https://soundcloud.com/a/t"' in text_mixed
     ok &= '"https://soundcloud.com/b/sets/s"' not in text_mixed
-    ok &= "revísalos a mano" in text_mixed
+    ok &= t("music.other", n=1) in text_mixed
     print(f"  download safety -> {len(kinds)} url shapes classified"
           f"{'' if not bad else ' FAIL ' + str(bad)}; playlist kept out of the "
           f"yt-dlp command, still listed as a lead")
@@ -1027,7 +1025,7 @@ def selftest():
     text = path.read_text(encoding="utf-8")
     ok &= "yt-dlp" in text and "https://x/1" in text and "Deep House" in text
     empty = write_report([], GENRE, tmp).read_text(encoding="utf-8")
-    ok &= "No se encontraron" in empty
+    ok &= t("music.none") in empty
     print(f"  report          -> {path.name} ({len(text)} chars, yt-dlp block); "
           f"empty case says so")
 
@@ -1036,7 +1034,7 @@ def selftest():
                    for i in range(30)]
     text2 = write_report(long_tracks, "Deep House", tmp).read_text(encoding="utf-8")
     longest = max(len(line) for line in text2.splitlines())
-    ok &= "pista(s) más" in text2 and longest < 2000
+    ok &= any(ln.startswith("#") for ln in text2.splitlines()) and longest < 2000
     print(f"  long report     -> truncated with a pointer home, longest line "
           f"{longest} chars")
 

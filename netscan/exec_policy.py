@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""Ejecución acotada de comandos EXEC -- el "tool permissions" de OpenDots, en Python.
+"""Bounded execution of EXEC commands -- OpenDots' "tool permissions", in Python.
 
-`is_command_safe()` (en queue-runner.py) sigue siendo el PORTERO: allowlist de
-binarios, sin metacaracteres de shell, `cat`/`ls` confinados, intérpretes sólo
-desde SCRIPT_ROOT y `curl` sin escritura. Este módulo NO lo sustituye; añade las
-tres cosas que a ese modelo le faltan cuando el ejecutor es root en el host:
+`is_command_safe()` (in queue-runner.py) is still the GATEKEEPER: binary
+allowlist, no shell metacharacters, confined `cat`/`ls`, interpreters only from
+SCRIPT_ROOT and `curl` without writes. This module does NOT replace it; it adds
+the three things that model lacks when the executor is root on the host:
 
-  1. LÍMITES DE RECURSOS por ejecución (RLIMIT_AS/CPU/NPROC/FSIZE). Hoy un script
-     aprobado (o alucinado y aprobado por error) puede agotar los 16 GB de UMA y
-     llevarse por delante a llama.cpp. Con esto, el proceso muere solo.
-  2. SANDBOX opcional en podman para intérpretes/scripts: sin red, sistema de
-     ficheros de sólo lectura, usuario sin privilegios, memoria y CPU acotadas.
-     Apagado por defecto (haría falta una imagen con sus dependencias).
-  3. ALLOWLIST DECLARATIVA (exec-policy.json) para ampliar la lista de binarios
-     sin tocar el código, con motivo y fecha por entrada (auditable).
+  1. PER-RUN RESOURCE LIMITS (RLIMIT_AS/CPU/NPROC/FSIZE). Today an approved
+     script (or a hallucinated one approved by mistake) can exhaust the 16 GB of
+     UMA and take llama.cpp down with it. With this, the process dies on its own.
+  2. OPTIONAL podman SANDBOX for interpreters/scripts: no network, read-only
+     filesystem, unprivileged user, bounded memory and CPU. Off by default (it
+     would need an image with the dependencies).
+  3. DECLARATIVE ALLOWLIST (exec-policy.json) to extend the binary list without
+     touching code, with a reason and date per entry (auditable).
 
-Variables de entorno:
-  EXEC_LIMITS_MB=2048    memoria máxima del proceso (RLIMIT_AS)
-  EXEC_CPU_S=30          CPU máxima (coincide con SIGNAL_EXEC_TIMEOUT_S)
-  EXEC_NPROC=128         procesos/hilos máximos
-  EXEC_FSIZE_MB=64       tamaño máximo de fichero que puede escribir
-  EXEC_SANDBOX=0         1 = los comandos de `sandbox_bins` van a podman
-  EXEC_SANDBOX_IMAGE=    imagen para el sandbox (p.ej. python:3.12-alpine)
-  EXEC_SANDBOX_NET=0     1 = dar red al sandbox
-  EXEC_AUDIT_LOG=        fichero donde anotar cada EXEC (opcional)
+Environment variables:
+  EXEC_LIMITS_MB=2048    max process memory (RLIMIT_AS)
+  EXEC_CPU_S=30          max CPU (matches SIGNAL_EXEC_TIMEOUT_S)
+  EXEC_NPROC=128         max processes/threads
+  EXEC_FSIZE_MB=64       max file size it may write
+  EXEC_SANDBOX=0         1 = commands in `sandbox_bins` go through podman
+  EXEC_SANDBOX_IMAGE=    image for the sandbox (e.g. python:3.12-alpine)
+  EXEC_SANDBOX_NET=0     1 = give the sandbox network
+  EXEC_AUDIT_LOG=        file where every EXEC is recorded (optional)
 """
 from __future__ import annotations
 
@@ -38,8 +38,8 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 POLICY_PATH = Path(os.environ.get("EXEC_POLICY_FILE", _HERE / "exec-policy.json"))
 
-# Intérpretes: los que pueden ejecutar código arbitrario y por tanto los que más
-# se benefician del sandbox.
+# Interpreters: the ones that can execute arbitrary code and therefore benefit
+# the most from the sandbox.
 DEFAULT_SANDBOX_BINS = ("python3", "bash", "sh")
 
 _warned: set[str] = set()
@@ -51,28 +51,28 @@ def _warn_once(msg: str) -> None:
         print(f"[exec_policy] {msg}", flush=True)
 
 
-# ─── política declarativa ───────────────────────────────────────────────────
+# ─── declarative policy ─────────────────────────────────────────────────────
 
 def load_policy() -> dict:
-    """Lee exec-policy.json. Ausente o ilegible -> política vacía (deny extra)."""
+    """Read exec-policy.json. Missing or unreadable -> empty policy (extra deny)."""
     try:
         with open(POLICY_PATH, encoding="utf-8") as fh:
             pol = json.load(fh)
         if not isinstance(pol, dict):
-            raise ValueError("la raíz debe ser un objeto")
+            raise ValueError("the root must be an object")
         return pol
     except FileNotFoundError:
         return {}
     except Exception as exc:
-        _warn_once(f"no pude leer {POLICY_PATH}: {exc} -- sigo sin reglas extra")
+        _warn_once(f"could not read {POLICY_PATH}: {exc} -- continuing without extra rules")
         return {}
 
 
 def extra_allowed(binary: str, policy: dict | None = None) -> str | None:
-    """¿La política permite un binario que no está en ALLOWED_TOOLS?
+    """Does the policy allow a binary that is not in ALLOWED_TOOLS?
 
-    Devuelve el motivo si está permitido, None si no. Deny por defecto: una lista
-    vacía o ausente no amplía nada.
+    Returns the reason if allowed, None otherwise. Deny by default: an empty or
+    missing list extends nothing.
     """
     pol = policy if policy is not None else load_policy()
     for entry in pol.get("extra_allow", []) or []:
@@ -87,7 +87,7 @@ def sandbox_bins(policy: dict | None = None) -> tuple[str, ...]:
     return tuple(bins) if bins else DEFAULT_SANDBOX_BINS
 
 
-# ─── límites ────────────────────────────────────────────────────────────────
+# ─── limits ─────────────────────────────────────────────────────────────────
 
 def _int_env(name: str, default: int) -> int:
     try:
@@ -101,9 +101,9 @@ def limits_mb() -> int:
 
 
 def limits_prefix() -> list[str]:
-    """Prefijo `prlimit` con los topes. Vacío si prlimit no está (con aviso)."""
+    """`prlimit` prefix with the caps. Empty if prlimit is missing (with a warning)."""
     if not shutil.which("prlimit"):
-        _warn_once("prlimit no está: los comandos EXEC correrán SIN límites de recursos "
+        _warn_once("prlimit is missing: EXEC commands will run WITHOUT resource limits "
                    "(apk add util-linux)")
         return []
     mb = limits_mb()
@@ -117,23 +117,23 @@ def limits_prefix() -> list[str]:
     ]
 
 
-# ─── ejecución ──────────────────────────────────────────────────────────────
+# ─── execution ──────────────────────────────────────────────────────────────
 
 def _sandbox_enabled() -> bool:
     return os.environ.get("EXEC_SANDBOX", "0") not in ("", "0", "false", "no")
 
 
 def sandbox_argv(cmd: str, timeout_s: int) -> list[str] | None:
-    """argv de podman para `cmd`, o None si no se puede montar el sandbox.
+    """podman argv for `cmd`, or None if the sandbox cannot be assembled.
 
-    El sistema de ficheros va de sólo lectura y se monta SCRIPT_ROOT en /work.
+    The filesystem is read-only and SCRIPT_ROOT is mounted at /work.
     """
     image = os.environ.get("EXEC_SANDBOX_IMAGE", "").strip()
     if not image:
-        _warn_once("sandbox pedido pero EXEC_SANDBOX_IMAGE está vacío: sigo en el host")
+        _warn_once("sandbox requested but EXEC_SANDBOX_IMAGE is empty: staying on the host")
         return None
     if not shutil.which("podman"):
-        _warn_once("sandbox pedido pero no encuentro podman: sigo en el host")
+        _warn_once("sandbox requested but podman not found: staying on the host")
         return None
     root = os.environ.get("EXEC_SCRIPT_ROOT", "/opt/netscan/")
     net = "host" if os.environ.get("EXEC_SANDBOX_NET", "0") not in ("", "0", "false", "no") else "none"
@@ -153,10 +153,10 @@ def sandbox_argv(cmd: str, timeout_s: int) -> list[str] | None:
 
 
 def run(cmd: str, timeout_s: int = 30) -> tuple[int, str]:
-    """Ejecuta `cmd` (ya validado por is_command_safe) y devuelve (rc, salida).
+    """Run `cmd` (already validated by is_command_safe) and return (rc, output).
 
-    El sandbox es opt-in: si está apagado, se ejecuta en el host pero con los
-    límites de recursos puestos.
+    The sandbox is opt-in: when off, the command runs on the host but with the
+    resource limits applied.
     """
     policy = load_policy()
     binary = os.path.basename(shlex.split(cmd)[0]) if cmd.strip() else ""
@@ -173,8 +173,8 @@ def run(cmd: str, timeout_s: int = 30) -> tuple[int, str]:
             res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s)
         else:
             prefix = limits_prefix()
-            # shell=True como hoy (el filtro de metacaracteres del portero sigue
-            # aplicando) para no romper el globbing de `ls /tmp/*.log`.
+            # shell=True as before (the gatekeeper's metacharacter filter still
+            # applies) so `ls /tmp/*.log` globbing keeps working.
             res = subprocess.run(" ".join([*prefix, cmd]) if prefix else cmd,
                                  shell=True, capture_output=True, text=True, timeout=timeout_s)
         rc = res.returncode
@@ -189,7 +189,7 @@ def run(cmd: str, timeout_s: int = 30) -> tuple[int, str]:
 
 
 def audit(cmd: str, rc: int, mode: str, policy: dict | None = None) -> None:
-    """Anota la ejecución en EXEC_AUDIT_LOG si está configurado (JSONL)."""
+    """Record the execution in EXEC_AUDIT_LOG when configured (JSONL)."""
     path = os.environ.get("EXEC_AUDIT_LOG", "").strip()
     if not path:
         return

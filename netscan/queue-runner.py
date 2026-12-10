@@ -670,8 +670,8 @@ def _path_in_roots(path_arg, roots):
     return any(resolved == r.rstrip('/') or resolved.startswith(r) for r in roots)
 
 
-# ── EXEC acotado (límites de recursos + sandbox opcional + allowlist declarativa).
-# Capa opcional: si el módulo no está, el bot se comporta exactamente como antes.
+# ── Bounded EXEC (resource limits + optional sandbox + declarative allowlist).
+# Optional layer: when the module is missing, the bot behaves exactly as before.
 try:
     import exec_policy
 except Exception:  # noqa: BLE001
@@ -788,7 +788,7 @@ class OwnerCommandTree(discord.app_commands.CommandTree):
         name = getattr(getattr(interaction, 'command', None), 'name', '?')
         log(f"  Discord: rejected /{name} from unauthorized user {interaction.user.id}")
         try:
-            await interaction.response.send_message("⛔ Solo el owner puede usar este bot.", ephemeral=True)
+            await interaction.response.send_message(t("approval.owner_only"), ephemeral=True)
         except Exception:
             pass
         return False
@@ -1678,8 +1678,8 @@ def _complete(messages, temperature=0.7, max_tokens=8192, streamer=None):
         _st = {"reason_chars": 0, "last_status": 0.0, "thinking": False, "content": False}
 
         def _on_reasoning(chunk):
-            # El modelo está razonando: sin esto el placeholder se queda vacío y
-            # parece colgado. Refresca como mucho cada 2 s (límite de edits de Discord).
+            # The model is reasoning: without this the placeholder stays empty and
+            # looks hung. Refresh at most every 2 s (Discord edit rate limit).
             _st["reason_chars"] += len(chunk)
             _st["thinking"] = True
             now = time.time()
@@ -1708,19 +1708,20 @@ def _complete(messages, temperature=0.7, max_tokens=8192, streamer=None):
 
 
 _FOREIGN_ACTION_RE = re.compile(r'\\?"action\\?"\s*:\s*\\?"([^"\\]+)\\?"', re.IGNORECASE)
-# El prompt suele venir dentro de action_input como string escapado
-# (`\"prompt\": \"...\"`), así que las comillas y barras son opcionales.
+# The prompt usually arrives inside action_input as an escaped string
+# (`\"prompt\": \"...\"`), so quotes and backslashes are optional.
 _FOREIGN_PROMPT_RE = re.compile(
     r'\\?"(?:prompt|instruction|text|image_description)\\?"\s*:\s*\\?"((?:[^"\\]|\\.)*?)\\?"',
     re.IGNORECASE)
 
 
 def _translate_foreign_tool_call(reply):
-    """Traduce a EXEC los "tool calls" ajenos que alucinan algunos modelos.
+    """Translate foreign "tool calls" hallucinated by some models into EXEC.
 
-    Caso real: {"action": "dalle.text2im", "action_input": "{ \\"prompt\\": ... }"}.
-    El bot sólo entiende `EXEC: <cmd>`, así que en vez de devolver un error
-    incomprensible se mapea a la orden equivalente. Devuelve [] si no hay nada.
+    Real case: {"action": "dalle.text2im", "action_input": "{ \\"prompt\\": ... }"}.
+    The bot only understands `EXEC: <cmd>`, so instead of returning an
+    incomprehensible error it maps them to the equivalent command. Returns []
+    when there is nothing to translate.
     """
     if '"action"' not in reply:
         return []
@@ -1749,10 +1750,10 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
     with DiscordTyping(active_channel):
         history = _chat_histories.get(thread_id, []) if is_thread else []
 
-        # Pre-flight: si el proxy está caído (lo paró un job de media, una prueba
-        # manual o un OOM), arráncalo y espera, en vez de devolver "Connection
-        # refused" al usuario. Nunca dentro de un job de media, que es quien lo
-        # para a propósito.
+        # Pre-flight: if the proxy is down (stopped by a media job, a manual test
+        # or an OOM), start it and wait instead of returning "Connection refused"
+        # to the user. Never inside a media job, which is the one that stops it on
+        # purpose.
         if not _job_active:
             try:
                 if not is_llm_healthy():
@@ -2005,9 +2006,9 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                         else:
                             try:
                                 if exec_policy is not None:
-                                    # Límites de recursos por ejecución (+ sandbox si
-                                    # EXEC_SANDBOX=1): un script desbocado ya no se
-                                    # lleva por delante a llama.cpp.
+                                    # Per-run resource limits (+ sandbox when
+                                    # EXEC_SANDBOX=1): a runaway script can no
+                                    # longer take llama.cpp down with it.
                                     _rc, out = exec_policy.run(cmd, SIGNAL_EXEC_TIMEOUT_S)
                                 else:
                                     res = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=SIGNAL_EXEC_TIMEOUT_S)
@@ -2381,7 +2382,7 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
             log(f"  Discord: button '{getattr(item, 'custom_id', '?')}' failed: "
                 f"{_exc_summary(error)}\n{traceback.format_exc()}")
             try:
-                msg = "⚠️ Error interno al procesar el botón. Revisa los logs del bot."
+                msg = t("approval.internal_error")
                 if interaction.response.is_done():
                     await interaction.followup.send(msg, ephemeral=True)
                 else:
@@ -2389,15 +2390,15 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
             except Exception:
                 pass
 
-        @discord.ui.button(label="✅ Aprobar", style=discord.ButtonStyle.success,
+        @discord.ui.button(label=t("approval.btn_approve"), style=discord.ButtonStyle.success,
                            custom_id=f"script_approve_{script_name}")
         async def approve_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
             if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message("Solo el owner puede aprobar.", ephemeral=True)
+                await interaction.response.send_message(t("approval.owner_approve"), ephemeral=True)
                 return
             info = _pending_scripts.get(script_name)
             if info is None:
-                await interaction.response.send_message("Este script ya fue procesado o expiró.", ephemeral=True)
+                await interaction.response.send_message(t("approval.processed_script"), ephemeral=True)
                 return
             skills_dir = Path("/opt/netscan/skills")
             try:
@@ -2414,7 +2415,8 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
                 _save_functions(registry)
             except Exception as e:
                 # Keep it pending so the owner can retry after fixing the cause
-                await interaction.response.send_message(f"❌ No se pudo aprobar: {e}", ephemeral=True)
+                await interaction.response.send_message(
+                    t("approval.script_approve_failed", err=e), ephemeral=True)
                 log(f"  Script approve ERROR: {script_name}: {e}")
                 return
             _pending_scripts.pop(script_name, None)
@@ -2425,21 +2427,20 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
                 child.disabled = True
             await interaction.response.edit_message(view=self)
             await interaction.followup.send(
-                f"✅ **Script aprobado:** `{script_name}`\n"
-                f"Guardado en `{approved_path}` y añadido al registry de funciones.",
+                t("approval.script_approved", name=script_name, path=approved_path),
                 ephemeral=False
             )
             log(f"  Script approved via button: {script_name}")
 
-        @discord.ui.button(label="❌ Rechazar", style=discord.ButtonStyle.danger,
+        @discord.ui.button(label=t("approval.btn_reject"), style=discord.ButtonStyle.danger,
                            custom_id=f"script_reject_{script_name}")
         async def reject_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
             if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message("Solo el owner puede rechazar.", ephemeral=True)
+                await interaction.response.send_message(t("approval.owner_reject"), ephemeral=True)
                 return
             info = _pending_scripts.pop(script_name, None)
             if info is None:
-                await interaction.response.send_message("Este script ya fue procesado o expiró.", ephemeral=True)
+                await interaction.response.send_message(t("approval.processed_script"), ephemeral=True)
                 return
             pending_path = Path(info["path"])
             if pending_path.exists():
@@ -2448,33 +2449,29 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
                 child.disabled = True
             await interaction.response.edit_message(view=self)
             await interaction.followup.send(
-                f"❌ **Script rechazado:** `{script_name}` — eliminado.",
-                ephemeral=False
-            )
+                t("approval.script_rejected", name=script_name), ephemeral=False)
             log(f"  Script rejected via button: {script_name}")
 
-        @discord.ui.button(label="❓ Preguntar más", style=discord.ButtonStyle.secondary,
+        @discord.ui.button(label=t("approval.btn_ask"), style=discord.ButtonStyle.secondary,
                            custom_id=f"script_ask_{script_name}")
         async def ask_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
             if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message("Solo el owner.", ephemeral=True)
+                await interaction.response.send_message(t("approval.owner_only_short"), ephemeral=True)
                 return
             info = _pending_scripts.get(script_name)
             if info is None:
-                await interaction.response.send_message("Este script ya fue procesado o expiró.", ephemeral=True)
+                await interaction.response.send_message(t("approval.processed_script"), ephemeral=True)
                 return
             await interaction.response.send_message(
-                f"💬 Pregunta sobre `{script_name}` enviada a Clawd. Espera su respuesta.",
-                ephemeral=True
-            )
+                t("approval.ask_sent", script=script_name), ephemeral=True)
             if _discord_bot:
                 _discord_bot.msg_queue.put({
                     'text': (
-                        f"AK quiere saber más sobre el script propuesto '{script_name}'. "
-                        f"Resumen: {info['summary']}. "
-                        f"Razón: {info['why']}. "
-                        f"Explica en detalle qué hace, por qué es útil, y si hay algo que mejorar.\n\n"
-                        f"Código:\n```python\n{info['code'][:1500]}{'...' if len(info['code']) > 1500 else ''}\n```"
+                        f"AK wants to know more about the proposed script '{script_name}'. "
+                        f"Summary: {info['summary']}. "
+                        f"Reason: {info['why']}. "
+                        f"Explain in detail what it does, why it is useful, and whether anything should improve.\n\n"
+                        f"Code:\n```python\n{info['code'][:1500]}{'...' if len(info['code']) > 1500 else ''}\n```"
                     ),
                     'thread_id': interaction.channel.id,
                     'is_thread': True,
@@ -2532,7 +2529,7 @@ def _cleanup_expired_scripts():
         if channel:
             discord_send_to_channel(
                 channel,
-                f"⏰ **Edición expirada:** `{edit_id}` ({info.get('filepath', '?')}) — no se aprobó en 24h."
+                t("approval.expired_edit", id=edit_id, path=info.get('filepath', '?'))
             )
         log(f"  Edit expired (24h timeout): {edit_id}")
 
@@ -2733,20 +2730,20 @@ def _handle_script_proposal(code, summary, why, channel):
 
     # Send approval request as embed with buttons
     embed = discord.Embed(
-        title="📝 Nueva herramienta propuesta",
+        title=t("approval.title_script"),
         color=discord.Color.blue(),
-        description=(
-            f"**Nombre:** `{safe_name}`\n"
-            f"**Qué hace:** {summary}\n"
-            f"**Por qué la necesito:** {why}"
-        ),
+        description="\n".join([
+            t("approval.field_name", name=safe_name),
+            t("approval.field_what", summary=summary),
+            t("approval.field_why", why=why),
+        ]),
     )
     embed.add_field(
-        name="Código",
+        name=t("approval.field_code"),
         value=f"```python\n{code[:1000]}{'...(truncated)' if len(code) > 1000 else ''}\n```",
         inline=False,
     )
-    embed.set_footer(text="Usa los botones o escribe aprobar/rechazar <nombre>")
+    embed.set_footer(text=t("approval.footer_script"))
     view = _make_approval_view(safe_name)
     _send_approval_embed(channel, embed, view)
     log(f"  Script proposed for approval: {safe_name}")
@@ -2814,31 +2811,34 @@ def _handle_edit_file(reply, cmd, channel):
     _persist_pending_edit(edit_id, _pending_edits[edit_id])
 
     # Build description
+    desc_lines = [t("approval.file", path=filepath)]
     if edit_type == "SEARCH/REPLACE":
-        desc_lines = [f"**Archivo:** {filepath}", f"**Tipo:** Search/Replace (quirúrgico)"]
+        desc_lines.append(t("approval.type", type=t("approval.type_sr")))
     else:
-        desc_lines = [f"**Archivo:** {filepath}", "**Tipo:** Reemplazo completo"]
+        desc_lines.append(t("approval.type", type=t("approval.type_full")))
 
     # Show diff preview (first 500 chars of old and new)
     old_preview = (content_block[1][:500] + '...') if len(content_block[1]) > 500 else content_block[1]
     diff_preview = content_block[2][:500] + '...' if (content_block[2] and len(content_block[2]) > 500) else (content_block[2] or '')
 
     embed = discord.Embed(
-        title="✏️ Edición de archivo propuesta",
+        title=t("approval.title_edit"),
         color=discord.Color.gold(),
         description='\n'.join(desc_lines),
     )
     if edit_type == "SEARCH/REPLACE":
-        embed.add_field(name="Texto original a reemplazar", value=f"`\n{old_preview}\n`", inline=False)
-        embed.add_field(name="Texto nuevo", value=f"`\n{diff_preview}\n`", inline=False)
+        embed.add_field(name=t("approval.old_text"), value=f"`\n{old_preview}\n`", inline=False)
+        embed.add_field(name=t("approval.new_text"), value=f"`\n{diff_preview}\n`", inline=False)
     else:
         if current_content:
-            embed.add_field(name="Contenido actual (primeros 500 chars)", value=f"`\n{current_content[:500]}\n`", inline=False)
+            embed.add_field(name=t("approval.current_content"),
+                            value=f"`\n{current_content[:500]}\n`", inline=False)
         else:
-            embed.add_field(name="Estado", value="🆕 Archivo nuevo (no existe aún)", inline=False)
-        embed.add_field(name="Contenido propuesto", value=f"`\n{diff_preview}\n`", inline=False)
+            embed.add_field(name=t("approval.field_status"),
+                            value=t("approval.field_new_file"), inline=False)
+        embed.add_field(name=t("approval.proposed_content"), value=f"`\n{diff_preview}\n`", inline=False)
 
-    embed.set_footer(text="Usa los botones o escribe aprobar-edicion / rechazar-edicion")
+    embed.set_footer(text=t("approval.footer_edit"))
 
     view = _make_edit_view(edit_id)
     _send_approval_embed(channel, embed, view)
@@ -2856,7 +2856,7 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
             log(f"  Discord: button '{getattr(item, 'custom_id', '?')}' failed: "
                 f"{_exc_summary(error)}\n{traceback.format_exc()}")
             try:
-                msg = "⚠️ Error interno al procesar el botón. Revisa los logs del bot."
+                msg = t("approval.internal_error")
                 if interaction.response.is_done():
                     await interaction.followup.send(msg, ephemeral=True)
                 else:
@@ -2864,15 +2864,15 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
             except Exception:
                 pass
 
-        @discord.ui.button(label="✅ Aprobar edición", style=discord.ButtonStyle.success,
+        @discord.ui.button(label=t("approval.btn_approve_edit"), style=discord.ButtonStyle.success,
                            custom_id=f"edit_approve_{edit_id}")
         async def approve_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
             if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message("Solo el owner puede aprobar.", ephemeral=True)
+                await interaction.response.send_message(t("approval.owner_approve"), ephemeral=True)
                 return
             info = _pending_edits.get(edit_id)
             if info is None:
-                await interaction.response.send_message("Esta edición ya fue procesada o expiró.", ephemeral=True)
+                await interaction.response.send_message(t("approval.processed_edit"), ephemeral=True)
                 return
 
             filepath = info["filepath"]
@@ -2887,15 +2887,12 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
                         if old_text not in curr:
                             # Keep the pending edit so the owner can retry
                             await interaction.response.send_message(
-                                f"⚠️ No se encontró el texto original en {filepath}. "
-                                "Puede que el archivo haya cambiado desde que se propuso la edición. "
-                                "La edición sigue pendiente.",
-                                ephemeral=True
-                            )
+                                t("approval.original_missing", path=filepath), ephemeral=True)
                             return
                         new_file = curr.replace(old_text, new_text, 1)
                     else:
-                        await interaction.response.send_message(f"⚠️ El archivo {filepath} ya no existe.", ephemeral=True)
+                        await interaction.response.send_message(
+                            t("approval.file_gone", path=filepath), ephemeral=True)
                         return
                 else:
                     # Full file replacement
@@ -2907,7 +2904,8 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
                     f.write(new_file)
             except Exception as e:
                 # Keep the edit pending so the owner can retry
-                await interaction.response.send_message(f"❌ Error al aplicar edición: {e}", ephemeral=True)
+                await interaction.response.send_message(
+                    t("approval.edit_apply_error", err=e), ephemeral=True)
                 log(f"  Edit ERROR: {filepath} ({edit_id}): {e}")
                 return
 
@@ -2918,29 +2916,25 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
                 child.disabled = True
             await interaction.response.edit_message(view=self)
             await interaction.followup.send(
-                f"✅ **Edición aprobada:** {filepath} — archivo actualizado.",
-                ephemeral=False
-            )
+                t("approval.edit_approved", path=filepath), ephemeral=False)
             log(f"  Edit approved: {filepath} ({edit_id})")
 
-        @discord.ui.button(label="❌ Rechazar edición", style=discord.ButtonStyle.danger,
+        @discord.ui.button(label=t("approval.btn_reject_edit"), style=discord.ButtonStyle.danger,
                            custom_id=f"edit_reject_{edit_id}")
         async def reject_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
             if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message("Solo el owner puede rechazar.", ephemeral=True)
+                await interaction.response.send_message(t("approval.owner_reject"), ephemeral=True)
                 return
             info = _pending_edits.pop(edit_id, None)
             if info is None:
-                await interaction.response.send_message("Esta edición ya fue procesada o expiró.", ephemeral=True)
+                await interaction.response.send_message(t("approval.processed_edit"), ephemeral=True)
                 return
             _discard_pending_edit(edit_id)
             for child in self.children:
                 child.disabled = True
             await interaction.response.edit_message(view=self)
             await interaction.followup.send(
-                f"❌ **Edición rechazada:** {info['filepath']} — no se aplicaron cambios.",
-                ephemeral=False
-            )
+                t("approval.edit_rejected", path=info['filepath']), ephemeral=False)
             log(f"  Edit rejected: {info['filepath']} ({edit_id})")
 
     return _EditView()
@@ -3066,12 +3060,12 @@ def _process_edit_approval(edit_id, approve, channel):
                     old_text = info["old_content"]
                     new_text = info["new_content"]
                     if old_text not in curr:
-                        discord_send_to_channel(channel,
-                            f"⚠️ No se encontró el texto original en `{filepath}`. Puede que el archivo haya cambiado. La edición sigue pendiente.")
+                        discord_send_to_channel(
+                            channel, t("approval.original_missing", path=filepath))
                         return True
                     new_file = curr.replace(old_text, new_text, 1)
                 else:
-                    discord_send_to_channel(channel, f"⚠️ El archivo `{filepath}` ya no existe.")
+                    discord_send_to_channel(channel, t("approval.file_gone", path=filepath))
                     return True
             else:
                 new_file = info["new_content"]
@@ -3579,7 +3573,7 @@ def run_job(job, state):
     sd_status(f'Running: {name}')
     start = time.time()
     _job_active = True
-    # Usar sys.executable asegura que los scripts hijos usen el mismo VENV que el bot
+    # sys.executable keeps child scripts on the same VENV as the bot
     cmd = [sys.executable, f"/opt/netscan/{name}.py"] if not name.endswith('.sh') else ["bash", f"/opt/netscan/{name}"]
     # Honor the per-job timeout from jobs.json (payload.timeoutSeconds);
     # fall back to the global default when not set (tolerate a bad value).
@@ -4094,8 +4088,9 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
 
 
 def _edit_target_size(reference_path):
-    """(w, h) para editar: lado largo = SD_QWEN_EDIT_SIZE, aspecto de la referencia,
-    ambos múltiplos de 32 (lo que exige sd.cpp). Cuadrado si no hay PIL o tamaño.
+    """(w, h) to edit: long side = SD_QWEN_EDIT_SIZE, reference aspect ratio,
+    both multiples of 32 (what sd.cpp requires). Square when PIL or size is
+    unavailable.
     """
     base = SD_QWEN_EDIT_SIZE
     if SD_QWEN_EDIT_SQUARE:
@@ -4148,8 +4143,8 @@ def edit_image(instruction, reference_path, msg_obj=None, thread_channel=None):
     if use_qwen_edit:
         log(f"  Editing with Qwen-Image 2.1: {os.path.basename(qwen_diff)}")
         _warn_sd_vram("Qwen-Image-2.1 edit", _sd_estimate_mb(qwen_diff, qwen_vae, qwen_llm, qwen_vision))
-        # Referencia con su propio aspecto: el achatado a cuadrado deformaba toda
-        # foto no cuadrada antes de editarla. sd.cpp quiere múltiplos de 32.
+        # Keep the reference aspect ratio: squashing to a square distorted every
+        # non-square photo before editing. sd.cpp wants multiples of 32.
         edit_w, edit_h = _edit_target_size(reference_path)
         resized_path = "/tmp/sd-edit-reference.png"
         try:
