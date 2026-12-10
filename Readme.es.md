@@ -16,6 +16,7 @@
 ---
 
 > Documentación principal: [English](Readme.md) · [Deutsch](Readme.de.md) · [Français](Readme.fr.md)
+> Manual completo en inglés: [Readme.en.full.md](Readme.en.full.md)
 > Este es el manual largo en español (hardware, BIOS, benchmarks, catálogo de modelos).
 
 ## ░░ v10: El Manual Definitivo (La Era de Discord) 🦞

@@ -4,6 +4,7 @@
 — Alpine Linux, OpenRC, llama.cpp (Vulkan), llama-swap, optional PreonStar (BCQ).
 
 > Other languages: [Español](Readme.es.md) · [Deutsch](Readme.de.md) · [Français](Readme.fr.md)
+> Full manual (hardware, BIOS, CU unlock, benchmarks, model catalogue): [Readme.en.full.md](Readme.en.full.md)
 
 ---
 
@@ -157,6 +158,8 @@ exchange is usually memory pressure/fork failure, not SSH.
 
 ## 9. Documentation
 
+- [Readme.en.full.md](Readme.en.full.md) — full English edition of the long manual (hardware,
+  BIOS, CU unlock, benchmarks, model catalogue).
 - [Readme.es.md](Readme.es.md) — full Spanish manual (hardware, BIOS, CU unlock, benchmarks,
   model catalogue). The most detailed reference.
 - [Readme.de.md](Readme.de.md) — German quick guide.
