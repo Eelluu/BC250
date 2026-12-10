@@ -173,6 +173,13 @@ hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 <input type="text" id="LLM_FALLBACK_MODEL" placeholder="qwen3.5-35b-a3b-iq2m">
 <label>Smart Mode Model</label>
 <input type="text" id="LLM_SMART_MODEL" placeholder="qwen3.5-35b-a3b-iq2m">
+<label>Bot Language (restart queue-runner after saving)</label>
+<select id="BOT_LANG">
+  <option value="en">English</option>
+  <option value="de">Deutsch</option>
+  <option value="es">Español</option>
+  <option value="fr">Français</option>
+</select>
 </div>
 </div>
 
@@ -349,7 +356,7 @@ async function loadStatus() {
 function gatherConfig() {
   const fields = document.querySelectorAll('input[id], select[id], textarea[id]');
   const cfg = {};
-  fields.forEach(el => { if (el.id && (el.id.startsWith('SD_') || el.id.startsWith('LLM_') || el.id.startsWith('DISCORD_') || el.id.startsWith('HF_') || el.id.startsWith('SMART_') || el.id.startsWith('USEFUL_'))) cfg[el.id] = el.value; });
+  fields.forEach(el => { if (el.id && (el.id.startsWith('SD_') || el.id.startsWith('LLM_') || el.id.startsWith('DISCORD_') || el.id.startsWith('HF_') || el.id.startsWith('SMART_') || el.id.startsWith('USEFUL_') || el.id === 'BOT_LANG')) cfg[el.id] = el.value; });
   return cfg;
 }
 
