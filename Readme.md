@@ -101,6 +101,21 @@ El sistema es dinámico. No tienes que programar nada para cambiar de IA:
 2. Ese nombre debe ser el mismo que configuraste en tu `llama-swap.yaml`.
 3. **Para descargar modelos:** Usa `huggingface-cli download <repo> <archivo> --local-dir /opt/llama-models`.
 
+#### 🚀 Extra opcional: PreonStar (motor alternativo para Qwen4-35B-A3B BCQ)
+`install.sh` puede instalar además **PreonStar (p36)**, un motor C99/Vulkan aparte (no es
+llama.cpp) con su propio formato **BCQ** para Qwen4-35B-A3B: **150K de contexto con MTP**
+(KV `q4_0`) y ~1.200 t/s de prefill en la BC-250. Se registra como **un modelo más de
+llama-swap**, así que el bot lo usa igual que cualquier otro (sin tocar `LLM_URL` ni modos).
+```bash
+sudo ./install.sh preonstar          # motor + modelo abliterated (sin censura)
+sudo ./install.sh preonstar --base   # motor + modelo base (alineado)
+preonstar-ctl status                 # estado del motor y del modelo
+preonstar-ctl solo                   # prueba aislada: para llama-swap y usa p36 en :8080
+preonstar-ctl swap                   # vuelve a llama-swap
+```
+Ojo: es **alpha** y cada variante ocupa ~23 GB. La BCQ **no** es un GGUF: no la cargues con
+`llama-server` (solo `p36-server` la entiende).
+
 ### 🧠 PASO 5: Optimización de Memoria (ZRAM + NVMe)
 Tu placa tiene 16GB de RAM GDDR6. Para que parezcan **24GB** y proteger tu disco NVMe:
 ```bash

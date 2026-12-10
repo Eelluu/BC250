@@ -2,6 +2,7 @@
 # =============================================================================
 # BC-250 v10 Installer — Alpine / CachyOS / Arch / Fedora
 # llama-swap + llama.cpp (TurboQuant / mainline / bee.cpp, Vulkan) + Discord Bot
+# Optional: PreonStar (p36), a separate engine for Qwen4-35B-A3B in BCQ format
 # =============================================================================
 set -euo pipefail
 
@@ -15,6 +16,20 @@ VENV_DIR="${NETSCAN_DIR}/venv"
 # select_llama_fork() during install.
 LLAMA_FORK_NAME="TurboQuant"
 LLAMA_REPO_URL="https://github.com/TheTom/llama-cpp-turboquant"
+
+# PreonStar (p36): alternative Vulkan engine for Qwen4-35B-A3B in its own BCQ
+# directory format. It is not a llama.cpp fork and does not read arbitrary
+# GGUFs, so it is added as an optional engine alongside llama.cpp - llama-swap
+# starts it with a plain cmd: and proxies to it like any other model.
+PREONSTAR_DIR="/opt/preonstar"
+PREONSTAR_REPO_URL="https://github.com/Trecto34/PreonStar"
+PREONSTAR_MODEL_ABLITERATED="Trecto/Qwen4-35B-A3B-abliterated-BCQ"
+PREONSTAR_MODEL_BASE="Trecto/Qwen4-35B-A3B-BCQ"
+# 150K with MTP: the practical ceiling with MTP on is ~150-160K (vs ~192K off),
+# and q4_0 KV (instead of the Q8/Q4 default) is what buys the 150K inside 16 GB.
+# MTP costs ~336 MiB UMA at 80K and gives +34-45% decode, so it stays on.
+PREONSTAR_CTX_DEFAULT="153600"
+PREONSTAR_KV_FLAGS="-ctk q4_0 -ctv q4_0"
 
 # Colors
 RED='\033[0;31m'
@@ -194,103 +209,6 @@ install_searxng() {
     return 0
 }
 
-# ─── Optional: PreonStar (p36) ───────────────────────────────────────────────
-# A Vulkan engine tuned on this board (fork of q36) that runs a 35B MoE with
-# sparse attention, so ~123K of context fit where llama.cpp manages 64K on the
-# same memory. Off by default: alpha software, its own tree, ~23 GB model, and
-# it sits NEXT TO llama.cpp as one more llama-swap profile, never replacing it.
-P36_DIR="${P36_DIR:-/opt/preonstar}"
-P36_MODEL="${P36_MODEL:-${P36_DIR}/models/qwen4-bcq}"
-
-p36_profile_block() {
-    cat <<EOF
-  Qwen4-35B-A3B-abliterated-BCQ:
-    aliases: ["Qwen4-35B-A3B-abliterated-BCQ.gguf", "qwen4-bcq"]
-    # 65536 with q4_0 KV is the safe default with MTP on. The engine's own
-    # table says ~80-96K with Q8/Q4 KV and ~120-140K with q4_0/q4_0, and a
-    # needle test passed at 123K - but every extra token is KV you cannot get
-    # back, so raise --ctx only after watching memory under real load.
-    cmd: ${P36_DIR}/p36-server --vulkan -m ${P36_MODEL} --ctx 65536 -ctk q4_0 -ctv q4_0 --mtp-draft 5 --mtp-margin 1.0 --kv-disk-dir ${P36_DIR}/kv --kv-disk-space-mb 8192 --kv-system-checkpoint --prefill-chunk 1024 --host 127.0.0.1 --port \${PORT}
-    ttl: 600
-EOF
-}
-
-install_preonstar() {
-    log_info "Setting up PreonStar (p36), the optional BC-250 engine..."
-
-    if ! command -v cc >/dev/null 2>&1 || ! command -v glslangValidator >/dev/null 2>&1; then
-        log_info "Installing build dependencies for PreonStar..."
-        apk add --no-cache build-base glslang vulkan-headers vulkan-loader-dev git >/dev/null 2>&1 || true
-    fi
-
-    mkdir -p "$(dirname "$P36_DIR")"
-    if [[ ! -d "${P36_DIR}/.git" ]]; then
-        git clone --depth 1 https://github.com/Trecto34/PreonStar.git "$P36_DIR" \
-            || { log_warn "Could not clone PreonStar; skipping."; return 0; }
-    else
-        log_info "PreonStar already checked out in ${P36_DIR} (not updating it)."
-    fi
-
-    if [[ ! -x "${P36_DIR}/p36-server" ]]; then
-        log_info "Building PreonStar for the BC-250 (Vulkan)..."
-        if ! ( cd "$P36_DIR" && make vulkan-bc250 -j"$(nproc)" ); then
-            log_warn "PreonStar did not build; llama.cpp stays as the engine."
-            return 0
-        fi
-        log_ok "PreonStar built: ${P36_DIR}/p36-server"
-    else
-        log_ok "PreonStar already built: ${P36_DIR}/p36-server"
-    fi
-
-    # BCQ is a directory (manifest + per-layer expert blobs + a 10 GiB mmap'd
-    # n-gram table), which is why it gets its own folder instead of a .gguf file
-    # in /opt/llama-models.
-    if [[ -d "$P36_MODEL" && -n "$(ls -A "$P36_MODEL" 2>/dev/null)" ]]; then
-        log_ok "Qwen4 BCQ model present: ${P36_MODEL}"
-    elif [[ -t 0 ]]; then
-        if prompt_yn "Download the Qwen4-35B-A3B abliterated BCQ model (~23 GB)?" n; then
-            mkdir -p "$P36_MODEL"
-            if command -v hf >/dev/null 2>&1; then
-                hf download Trecto/Qwen4-35B-A3B-abliterated-BCQ --local-dir "$P36_MODEL" \
-                    || log_warn "Download failed; retry later with '${0} preonstar'."
-            else
-                log_warn "No 'hf' CLI found; download the repo manually with huggingface_hub."
-            fi
-        fi
-    else
-        log_info "Non-interactive: not downloading the model into ${P36_MODEL}."
-    fi
-
-    add_p36_profile
-}
-
-# Register the engine as one more llama-swap model, following the same rules as
-# the model menu: append, never rewrite, never duplicate a key, validate first.
-add_p36_profile() {
-    local cfg=/opt/llama-swap/config.yaml
-    [[ -f "$cfg" ]] || { log_info "No llama-swap config; not registering PreonStar."; return 0; }
-    if grep -qxF "  Qwen4-35B-A3B-abliterated-BCQ:" "$cfg"; then
-        log_info "llama-swap already has the PreonStar profile."
-        return 0
-    fi
-    if [[ ! -d "$P36_MODEL" || ! -x "${P36_DIR}/p36-server" ]]; then
-        log_warn "PreonStar server or model missing; not registering it in llama-swap."
-        return 0
-    fi
-    cp -a "$cfg" "${cfg}.bak-$(date +%Y%m%d-%H%M%S)"
-    { printf '\n'; p36_profile_block; } >> "$cfg"
-    if python3 - "$cfg" <<'PY' >/dev/null 2>&1
-import sys, yaml
-yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
-PY
-    then
-        log_ok "Registered in llama-swap; restart it: rc-service llama-swap restart"
-    else
-        log_warn "The config did not validate; restoring the backup."
-        cp -a "$(ls -1t "${cfg}".bak-* | head -1)" "$cfg"
-    fi
-}
-
 # ─── llama.cpp fork selection ────────────────────────────────────────────────
 # Ask which llama.cpp source to build: TurboQuant fork (default), mainline
 # ggml-org/llama.cpp, or bee llama.cpp. Sets the LLAMA_FORK_NAME /
@@ -389,6 +307,291 @@ human_size() {
     else
         printf '%d MiB' $((bytes / 1048576))
     fi
+}
+
+# ── PreonStar (p36) ──────────────────────────────────────────────────────────
+# A separate engine, not a llama.cpp build: it reads Qwen4-35B-A3B in the BCQ
+# directory format (bcq.json + trunk/head/experts_*.safetensors + ple_ngram.bin)
+# and its own p36-server is OpenAI-compatible. llama-swap does not care which
+# binary is behind a model, so it starts p36-server with a normal cmd: and the
+# agent keeps talking to http://localhost:8080/v1 with no extra mode switching.
+#
+# Print VARIANT|KEY|DIR for every BCQ model currently on disk. Variants share
+# the same layout and size (~23.3 GB), so only downloaded ones appear.
+# The first PreonStar commit here put the model under /opt/preonstar/models/
+# qwen4-bcq. Keep using that copy if it exists instead of asking for a second
+# 23 GB download; new installs go to ${MODELS_DIR}.
+preonstar_abliterated_dir() {
+    if [[ -f "${PREONSTAR_DIR}/models/qwen4-bcq/bcq.json" ]]; then
+        printf '%s' "${PREONSTAR_DIR}/models/qwen4-bcq"
+    else
+        printf '%s' "${MODELS_DIR}/qwen4-35b-bcq-abliterated"
+    fi
+}
+
+preonstar_variants() {
+    local _dir _key
+    _key="qwen4-35b-bcq-abliterated"
+    _dir="$(preonstar_abliterated_dir)"
+    [[ -f "${_dir}/bcq.json" ]] && printf 'abliterated|%s|%s\n' "$_key" "$_dir"
+    _key="qwen4-35b-bcq"
+    _dir="${MODELS_DIR}/${_key}"
+    [[ -f "${_dir}/bcq.json" ]] && printf 'base|%s|%s\n' "$_key" "$_dir"
+    return 0
+}
+
+# p36-server uploads ~12 GiB of BCQ weights before it answers, and llama-swap's
+# default readiness budget is 120 s. Raise it once, at the top of the config,
+# without touching a value the user already set.
+ensure_llama_swap_health_timeout() {
+    local cfg="/opt/llama-swap/config.yaml" timeout="${1:-300}"
+    [[ -f "$cfg" ]] || return 0
+    grep -qE '^healthCheckTimeout:' "$cfg" 2>/dev/null && return 0
+    grep -qE '^models:' "$cfg" 2>/dev/null || return 0
+    python3 - "$cfg" "$timeout" <<'PY'
+import sys
+path, timeout = sys.argv[1], sys.argv[2]
+lines = open(path, encoding="utf-8").read().splitlines()
+out = []
+for line in lines:
+    if line == "models:":
+        out.append("# PreonStar BCQ loads ~12 GiB before answering; llama-swap's")
+        out.append("# 120 s default is tight on a cold page cache.")
+        out.append("healthCheckTimeout: %s" % timeout)
+    out.append(line)
+open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+print("  llama-swap healthCheckTimeout set to %s s" % timeout)
+PY
+}
+
+# Append a llama-swap model that spawns p36-server. Idempotent: an existing key
+# is left alone (the live config on the box may have been tuned by hand).
+# p36-server has no /health endpoint, so checkEndpoint must be /v1/models or
+# llama-swap waits 120 s and then kills a perfectly healthy process.
+add_preonstar_swap_model() {
+    local key="$1" dir="$2" ctx="${3:-${PREONSTAR_CTX_DEFAULT}}" mtp="${4:-1}"
+    local cfg="/opt/llama-swap/config.yaml"
+    local spec="" alias_list="\"${key}\""
+    mkdir -p /opt/llama-swap
+    [[ -s "$cfg" ]] || printf 'models:\n' > "$cfg"
+    grep -qE '^models:' "$cfg" 2>/dev/null || printf 'models:\n' >> "$cfg"
+
+    if grep -qxF "  ${key}:" "$cfg" 2>/dev/null; then
+        log_ok "  llama-swap already has '${key}' — leaving it untouched"
+        return 0
+    fi
+
+    ensure_llama_swap_health_timeout 300
+
+    # MTP's practical ceiling is ~150-160K (vs ~192K without it). Past that the
+    # extra UMA per token starts competing with the KV cache; warn, do not guess.
+    if [[ "$ctx" -gt 160000 ]] && [[ "$mtp" == "1" ]]; then
+        log_warn "  ctx ${ctx} is past the MTP ceiling (~150-160K) — it may OOM with MTP on"
+    fi
+    [[ "$mtp" == "1" ]] && spec=" --mtp-draft 5 --mtp-margin 1.0"
+
+    # The first PreonStar commit used "Qwen4-35B-A3B-abliterated-BCQ"; keep it
+    # (and "qwen4-bcq") as aliases so existing clients do not break.
+    if [[ "$key" == *abliterated* ]]; then
+        alias_list="\"${key}\", \"Qwen4-35B-A3B-abliterated-BCQ\", \"qwen4-bcq\""
+    fi
+
+    cat >> "$cfg" <<EOF
+  ${key}:
+    aliases: [${alias_list}]
+    cmd: ${PREONSTAR_DIR}/p36-server --vulkan -m ${dir} --ctx ${ctx}${spec} ${PREONSTAR_KV_FLAGS} --host 127.0.0.1 --port \${PORT}
+    checkEndpoint: /v1/models
+    ttl: 600
+
+EOF
+    log_ok "  Added llama-swap model: ${key} (ctx ${ctx}, KV q4_0${spec:+, MTP 5})"
+}
+
+install_preonstar() {
+    log_info "--- PreonStar (p36) — alternative engine for Qwen4-35B-A3B BCQ ---"
+    log_info "This is NOT a llama.cpp fork: it is a separate C99/Vulkan engine that"
+    log_info "reads the BCQ directory format (not arbitrary .gguf). ~23.3 GB download."
+
+    # Flags beat prompts, so 'install.sh preonstar --base --ctx=153600' works
+    # unattended. With no flags, the interactive prompts below apply.
+    local want_download=1 variant="" ctx="${PREONSTAR_CTX_DEFAULT}" mtp="1" _ctx_set=0 _arg
+    for _arg in "$@"; do
+        case "$_arg" in
+            --no-download) want_download=0;;
+            --abliterated) variant="abliterated";;
+            --base)        variant="base";;
+            --ctx=*)       ctx="${_arg#*=}"; _ctx_set=1;;
+            --mtp)         mtp=1;;
+            --no-mtp)      mtp=0;;
+        esac
+    done
+    [[ "$ctx" =~ ^[0-9]+$ ]] || ctx="${PREONSTAR_CTX_DEFAULT}"
+
+    # 1. Shader front end. The repo ships ./glslc as a thin wrapper around
+    # glslangValidator, so shaderc/glslc alone is not enough.
+    if ! command -v glslangValidator >/dev/null 2>&1; then
+        log_info "Installing glslang (shader compiler used by the bundled glslc wrapper)..."
+        if is_alpine; then
+            apk add --no-cache glslang || log_warn "apk add glslang failed"
+        elif is_arch; then
+            pacman -S --needed --noconfirm glslang || log_warn "pacman glslang failed"
+        elif is_fedora; then
+            dnf install -y glslang || log_warn "dnf glslang failed"
+        fi
+    fi
+    if ! command -v glslangValidator >/dev/null 2>&1; then
+        log_err "glslangValidator is still missing — install 'glslang' and re-run '${0} preonstar'."
+        return 1
+    fi
+
+    # 2. Source tree. A stale p36-server silently keeps an old code path, so the
+    # build below always rebuilds every binary (make vulkan-bc250 does -B all).
+    if [[ -d "${PREONSTAR_DIR}/.git" ]]; then
+        log_info "Updating PreonStar checkout..."
+        git -C "${PREONSTAR_DIR}" pull --ff-only || \
+            log_warn "Could not fast-forward; building the existing checkout."
+    elif [[ -d "${PREONSTAR_DIR}" ]]; then
+        log_warn "${PREONSTAR_DIR} exists but is not a git checkout — building it as-is."
+    else
+        git clone --depth 1 "${PREONSTAR_REPO_URL}" "${PREONSTAR_DIR}"
+    fi
+
+    # 3. Build. vulkan-bc250 = all binaries + a BC-250 device check at runtime.
+    log_info "Building p36 (Vulkan, this takes a few minutes — ~100 shaders)..."
+    if ! ( cd "${PREONSTAR_DIR}" && make vulkan-bc250 -j"$(nproc)" ); then
+        log_err "PreonStar build failed. Fix the errors above and re-run '${0} preonstar'."
+        return 1
+    fi
+    local _bin
+    for _bin in p36 p36-server p36-bench; do
+        if [[ ! -x "${PREONSTAR_DIR}/${_bin}" ]]; then
+            log_err "Build finished but ${_bin} is missing — not wiring it into llama-swap."
+            return 1
+        fi
+    done
+    log_ok "Built: ${PREONSTAR_DIR}/p36-server"
+
+    # 4. Model variant. Both repos have the same 52-file BCQ layout; only the
+    # base weights differ (base model Qwen/Qwen4-35B-A3B vs its abliterated
+    # derivative). They are alternatives, not complements: one at a time.
+    if [[ -t 0 ]]; then
+        if [[ -z "$variant" ]]; then
+            echo ""
+            log_info "Which Qwen4-35B-A3B BCQ should be downloaded (~23.3 GB)?"
+            echo "    [a] abliterated (uncensored)   ${PREONSTAR_MODEL_ABLITERATED}"
+            echo "    [b] base (original alignment)  ${PREONSTAR_MODEL_BASE}"
+            echo "    [s] skip the download (engine only)"
+            local _vchoice=""
+            prompt_input "  Choice [a]: " _vchoice
+            case "${_vchoice:-a}" in
+                b|B) variant="base";;
+                s|S) want_download=0;;
+                *)   variant="abliterated";;
+            esac
+        fi
+
+        if [[ "$_ctx_set" == "0" ]]; then
+            local _ctx_in=""
+            prompt_input "  Context size [${PREONSTAR_CTX_DEFAULT}] (150K + MTP; '--no-mtp' allows ~192K): " _ctx_in
+            [[ -n "${_ctx_in}" ]] && ctx="${_ctx_in}"
+            [[ "$ctx" =~ ^[0-9]+$ ]] || ctx="${PREONSTAR_CTX_DEFAULT}"
+        fi
+    fi
+    variant="${variant:-abliterated}"
+    if [[ "$ctx" -gt 160000 ]] && [[ "$mtp" == "1" ]]; then
+        log_warn "  ctx ${ctx} is past the MTP ceiling (~150-160K): it may OOM with MTP on."
+        log_warn "  Use ${PREONSTAR_CTX_DEFAULT} with MTP, or '--no-mtp --ctx=196608'."
+    fi
+
+    local repo key dir
+    if [[ "$variant" == "base" ]]; then
+        repo="${PREONSTAR_MODEL_BASE}"
+        key="qwen4-35b-bcq"
+        dir="${MODELS_DIR}/${key}"
+    else
+        repo="${PREONSTAR_MODEL_ABLITERATED}"
+        key="qwen4-35b-bcq-abliterated"
+        dir="$(preonstar_abliterated_dir)"
+    fi
+
+    # 5. Download. hf download resumes, so an interrupted 23 GB pull is safe to
+    # re-run; it is one process at a time on purpose (this box has 16 GB UMA and
+    # a parallel download next to a loaded model is how it gets OOM-killed).
+    if [[ "$want_download" == "1" ]] && [[ -f "${dir}/bcq.json" ]]; then
+        local _have
+        _have=$(find "$dir" -maxdepth 1 -name 'experts_*.safetensors' 2>/dev/null | wc -l | tr -d ' ')
+        if [[ "$_have" == "40" ]]; then
+            log_ok "Model already complete at ${dir} — skipping the download"
+            want_download=0
+        fi
+    fi
+    if [[ "$want_download" == "1" ]]; then
+        local _free_kb _need_kb=$((25 * 1024 * 1024))
+        _free_kb=$(df -Pk "${MODELS_DIR}" 2>/dev/null | awk 'NR==2 {print $4}' || true)
+        if [[ -n "${_free_kb}" ]] && [[ "${_free_kb}" -lt "${_need_kb}" ]]; then
+            log_warn "${MODELS_DIR} has $((_free_kb / 1048576)) GiB free; the BCQ model needs ~24 GB."
+            if [[ -t 0 ]] && ! prompt_yn "  Download anyway?" n; then
+                want_download=0
+            fi
+        fi
+        if [[ "$want_download" == "1" ]]; then
+            local _hf
+            if _hf=$(find_hf_cli); then
+                mkdir -p "$dir"
+                log_info "Downloading ${repo} -> ${dir}"
+                log_info "(resumable: re-run '${0} preonstar' if it stops)"
+                if ! "$_hf" download "$repo" --local-dir "$dir"; then
+                    log_err "Download failed or was interrupted. Re-run '${0} preonstar' to resume."
+                    return 1
+                fi
+            else
+                log_err "hf CLI not found. Run: pip install -U huggingface_hub"
+                return 1
+            fi
+        fi
+    fi
+
+    # 6. Verify completeness before pointing llama-swap at a half-downloaded dir
+    # (a missing expert file fails at load, not at startup, and reads like a hang).
+    local _wired=0
+    if [[ -f "${dir}/bcq.json" ]]; then
+        local _experts
+        _experts=$(find "$dir" -maxdepth 1 -name 'experts_*.safetensors' 2>/dev/null | wc -l | tr -d ' ')
+        if [[ "${_experts}" != "40" ]]; then
+            log_warn "Found ${_experts}/40 expert files in ${dir} — re-run the download first."
+            log_warn "llama-swap entry NOT added."
+        else
+            log_ok "BCQ model complete: ${dir} ($(du -sh "$dir" 2>/dev/null | awk '{print $1}'))"
+            add_preonstar_swap_model "$key" "$dir" "$ctx" "$mtp"
+            _wired=1
+        fi
+    elif [[ "$want_download" == "0" ]]; then
+        log_info "No model at ${dir} (download skipped)."
+    fi
+
+    # 7. Runtime helper (status / unload / solo bench). Optional: install.sh may
+    # be run from a checkout that predates it.
+    if [[ -f "${SCRIPT_DIR}/scripts/preonstar-ctl.sh" ]]; then
+        mkdir -p /usr/local/bin
+        install -m 755 "${SCRIPT_DIR}/scripts/preonstar-ctl.sh" /usr/local/bin/preonstar-ctl
+        log_ok "Installed /usr/local/bin/preonstar-ctl"
+    fi
+
+    log_info ""
+    if [[ "$_wired" == "1" ]]; then
+        log_ok "PreonStar is wired into llama-swap as a normal model."
+    else
+        log_warn "PreonStar binaries are built, but the llama-swap entry was not added."
+        log_info "Download the model and re-run: ${0} preonstar"
+    fi
+    log_info "  Restart the proxy to pick it up:"
+    if is_systemd; then
+        log_info "    systemctl restart llama-swap"
+    else
+        log_info "    rc-service llama-swap zap && rc-service llama-swap start"
+    fi
+    log_info "  Then choose it (and give it a role) with: ${0} configure-models"
+    log_info "  Status: preonstar-ctl status"
 }
 
 # Write KEY="value" into .env, but ONLY if the key is currently empty (never
@@ -1011,6 +1214,24 @@ YAMLEOF
         log_ok "Created default /opt/llama-swap/config.yaml"
     fi
 
+    # ── 11.5 Optional: PreonStar engine (Qwen4-35B-A3B BCQ) ──────────────────
+    # A separate engine, not a llama.cpp fork: llama-swap runs it as one more
+    # model. Asked, never assumed: it is a build plus a ~23 GB download.
+    local _want_preonstar=0
+    for _arg in "$@"; do
+        case "$_arg" in
+            --preonstar)    _want_preonstar=1;;
+            --no-preonstar) _want_preonstar=-1;;
+        esac
+    done
+    if [[ "$_want_preonstar" == "1" ]]; then
+        install_preonstar
+    elif [[ "$_want_preonstar" == "0" ]] && [[ -t 0 ]]; then
+        if prompt_yn "Also install PreonStar (alternative Vulkan engine + Qwen4-35B-A3B BCQ, ~23 GB)?" n; then
+            install_preonstar
+        fi
+    fi
+
     # ── 12. Optional: local SearXNG ──
     # Asked rather than assumed, and skipped entirely with --no-searxng or when
     # stdin is not a terminal (unattended installs must not hang on a prompt).
@@ -1027,20 +1248,6 @@ YAMLEOF
         fi
     else
         log_info "Skipping SearXNG (--no-searxng). Jobs will use ddgr."
-    fi
-
-    # ── 13. Optional: PreonStar engine ──
-    # Off unless asked for, and never in an unattended install: alpha software,
-    # ~23 GB of model, and it is an addition to llama.cpp rather than a switch.
-    local _want_p36=0
-    for _arg in "$@"; do
-        if [[ "$_arg" == "--preonstar" ]]; then _want_p36=1; fi
-    done
-    if [[ "$_want_p36" == "1" ]]; then
-        install_preonstar
-    elif [[ -t 0 ]]; then
-        prompt_yn "Also install PreonStar? (optional BC-250 engine: 35B MoE with ~128K ctx, ~23 GB model)" n \
-            && install_preonstar
     fi
 
     log_info ""
@@ -1209,6 +1416,16 @@ configure_models() {
 
     # Scan model dir and classify: main models / mmproj (vision) / MTP drafts / DFlash drafts
     local models=() mmprojs=() mtps=() dflashs=()
+    # BCQ directories are not .gguf files, so the scan below never sees them.
+    # List the PreonStar models that are actually on disk; 'install.sh preonstar'
+    # downloads one of the two variants (abliterated or base).
+    local variants=()
+    if [[ -x "${PREONSTAR_DIR}/p36-server" ]]; then
+        local _pv _pk _pd
+        while IFS='|' read -r _pv _pk _pd; do
+            [[ -n "$_pv" ]] && variants+=("${_pv}|${_pk}|${_pd}")
+        done < <(preonstar_variants)
+    fi
     if [[ -d "${MODELS_DIR}" ]]; then
         local _f _base
         while IFS= read -r -d '' _f; do
@@ -1297,6 +1514,21 @@ PY
         echo -e "  ${YELLOW}🧠 MODEL SELECTION${NC} — choose a model to add"
         echo -e "  ${BLUE}═══════════════════════════════════════════════════════════════════${NC}"
 
+        if [[ ${#variants[@]} -gt 0 ]]; then
+            local _vi=1 _vline _vv _vk _vd
+            echo -e "    ${BLUE}PreonStar — native BCQ engine (Qwen4-35B-A3B, 150K ctx + MTP):${NC}"
+            for _vline in "${variants[@]}"; do
+                IFS='|' read -r _vv _vk _vd <<< "$_vline"
+                if [[ "$_vv" == "abliterated" ]]; then
+                    printf "    ${GREEN}[p%s]${NC} Qwen4-35B-A3B BCQ abliterated (uncensored)  (%s)\n" "$_vi" "$_vd"
+                else
+                    printf "    ${GREEN}[p%s]${NC} Qwen4-35B-A3B BCQ base  (%s)\n" "$_vi" "$_vd"
+                fi
+                _vi=$((_vi+1))
+            done
+            echo ""
+        fi
+
         if [[ ${#models[@]} -gt 0 ]]; then
             local _i=1
             for _m in "${models[@]}"; do
@@ -1315,6 +1547,45 @@ PY
         # Finish
         if [[ -z "$choice" || "$choice" == "0" ]]; then
             break
+        fi
+
+        # PreonStar BCQ model: no file prompts, just ctx + a llama-swap entry
+        # whose cmd is p36-server. The engine reports readiness on /v1/models.
+        if [[ "$choice" =~ ^[pP][0-9]+$ ]]; then
+            local _pi=$(( ${choice:1} - 1 ))
+            if [[ "$_pi" -lt 0 ]] || [[ "$_pi" -ge ${#variants[@]} ]]; then
+                log_warn "Invalid choice: '$choice'"
+                continue
+            fi
+            local _pv _pkey _pdir
+            IFS='|' read -r _pv _pkey _pdir <<< "${variants[$_pi]}"
+            local _palias=""
+            prompt_input "  Model alias [${_pkey}]: " _palias
+            _palias="${_palias:-$_pkey}"
+            local _pctx=""
+            prompt_input "    • Context size  [${PREONSTAR_CTX_DEFAULT}] (150K + MTP; ~192K without MTP): " _pctx
+            _pctx="${_pctx:-${PREONSTAR_CTX_DEFAULT}}"
+            [[ "$_pctx" =~ ^[0-9]+$ ]] || _pctx="${PREONSTAR_CTX_DEFAULT}"
+
+            if grep -qxF "  ${_palias}:" /opt/llama-swap/config.yaml 2>/dev/null; then
+                log_warn "  '${_palias}' is already in config.yaml - not adding it twice."
+                log_info "  Delete its block there first if you want to replace it."
+                continue
+            fi
+            add_preonstar_swap_model "$_palias" "$_pdir" "$_pctx" 1
+            [[ -z "${first_alias:-}" ]] && first_alias="${_palias}"
+
+            echo ""
+            echo -e "  Model role: ${GREEN}[p]${NC} primary  ${GREEN}[f]${NC} fallback  ${GREEN}[s]${NC} smart  ${YELLOW}[0]${NC} none"
+            prompt_input "  Role for this model (Enter = none): " role
+            case "$role" in
+                p|P) llm_model="${_palias}"; log_ok "  → LLM_MODEL (primary) = ${_palias}";;
+                f|F) llm_fallback="${_palias}"; log_ok "  → LLM_FALLBACK_MODEL = ${_palias}";;
+                s|S) llm_smart="${_palias}"; log_ok "  → LLM_SMART_MODEL = ${_palias}";;
+                0|"") :;;
+                *)   log_warn "  Invalid role '$role' - no role assigned";;
+            esac
+            continue
         fi
 
         if [[ ${#models[@]} -eq 0 ]]; then
@@ -2278,6 +2549,13 @@ cmd_sync() {
     chmod +x "${NETSCAN_DIR}"/*.py "${NETSCAN_DIR}"/*.sh 2>/dev/null || true
     log_ok "Scripts copied to ${NETSCAN_DIR}"
 
+    # Runtime helper for the optional PreonStar engine (also installed by
+    # 'install.sh preonstar'). Cheap to refresh even when p36 is not installed.
+    if [[ -f "${SCRIPT_DIR}/scripts/preonstar-ctl.sh" ]]; then
+        mkdir -p /usr/local/bin
+        install -m 755 "${SCRIPT_DIR}/scripts/preonstar-ctl.sh" /usr/local/bin/preonstar-ctl 2>/dev/null || true
+    fi
+
     # ── jobs.json sync (only if no local differences; backup first) ──
     local _repo_jobs="${SCRIPT_DIR}/jobs.json"
     local _inst_jobs="${DATA_DIR}/jobs.json"
@@ -2353,15 +2631,19 @@ Commands:
   webui [port] Launch temporary web configuration UI (default port 8888, auto-shutdown after 30 min).
   searxng      Manage the optional local SearXNG search service (podman container,
                localhost only): check|up|down|status|test|logs|boot.
-  preonstar    Optional engine (PreonStar/p36) for the Qwen4-35B-A3B BCQ model:
-               build it, download the model (~23 GB) and register it in llama-swap.
-               Usage: preonstar [install|status]. Also: install --preonstar
+  preonstar    Build/update PreonStar (p36, separate Vulkan engine for Qwen4-35B-A3B
+               in BCQ format) and register it in llama-swap as one more model.
+               Flags: --abliterated | --base (model variant, default abliterated),
+               --no-download, --ctx=N, --no-mtp.
   help         Show this help.
 
 Examples:
   sudo ${0} install
   sudo ${0} configure
   sudo ${0} configure-models
+  sudo ${0} preonstar                 # engine + abliterated model, then pick a role
+  sudo ${0} preonstar --base          # same but the non-abliterated model
+  sudo ${0} preonstar --no-download   # build/update the engine only
   sudo ${0} webui 9000
   sudo ${0} jobs
   sudo ${0} update
@@ -2369,6 +2651,7 @@ Examples:
 
 Features:
   🧠 LLM:        Gemma 4 12B (multimodal: text + vision + audio + PDF) + MTP / DFlash speculative decoding
+  🚀 PreonStar:  Optional native Vulkan engine for Qwen4-35B-A3B BCQ (150K ctx + MTP, ~1.2K t/s prefill)
   🎨 Images:      Qwen-Image 2.1 + HiDream-O1 + FLUX (via stable-diffusion.cpp)
   🎬 Video:       WAN 2.1 T2V (via stable-diffusion.cpp)
   📄 PDF:         Text extraction (poppler-utils / poppler) + OCR via Gemma 4 vision
@@ -2387,6 +2670,9 @@ Files created:
   /opt/netscan/data/clawd-functions.json — function registry
   /opt/netscan/skills/                — approved auto-generated scripts
   /opt/netscan/data/pending-scripts/  — scripts awaiting approval
+  /opt/preonstar/                     — PreonStar (p36) engine, only with 'preonstar'
+  /opt/llama-models/qwen4-35b-bcq*/   — BCQ model directory, one file per expert
+  /usr/local/bin/preonstar-ctl        — status / unload / solo test helper
   /etc/init.d/queue-runner            — OpenRC service for Discord bot (Alpine)
   /etc/init.d/llama-swap              — OpenRC service for LLM proxy (Alpine)
   /etc/systemd/system/queue-runner.service — systemd service for Discord bot (Arch/CachyOS/Fedora)
@@ -2447,34 +2733,13 @@ cmd_searxng() {
 }
 
 # ─── Subcommand: preonstar ───────────────────────────────────────────────────
+# Build/update the PreonStar engine and (optionally) fetch a Qwen4-35B-A3B BCQ
+# model, then register it in llama-swap. Flags: --abliterated | --base,
+# --no-download, --ctx=N, --no-mtp.
 cmd_preonstar() {
-    shift
-    case "${1:-install}" in
-        install|build|update)
-            install_preonstar
-            ;;
-        status)
-            if [[ -x "${P36_DIR}/p36-server" ]]; then
-                log_ok "PreonStar built: ${P36_DIR}/p36-server"
-            else
-                log_warn "PreonStar is not built in ${P36_DIR}."
-            fi
-            if [[ -d "$P36_MODEL" && -n "$(ls -A "$P36_MODEL" 2>/dev/null)" ]]; then
-                log_info "Model: ${P36_MODEL} ($(du -sh "$P36_MODEL" 2>/dev/null | cut -f1))"
-            else
-                log_info "Model not downloaded: ${P36_MODEL}"
-            fi
-            if [[ -f /opt/llama-swap/config.yaml ]] && grep -qxF "  Qwen4-35B-A3B-abliterated-BCQ:" /opt/llama-swap/config.yaml; then
-                log_info "llama-swap: registered (Qwen4-35B-A3B-abliterated-BCQ)"
-            else
-                log_info "llama-swap: not registered"
-            fi
-            ;;
-        *)
-            log_err "Usage: ${0} preonstar [install|status]"
-            exit 1
-            ;;
-    esac
+    require_root
+    shift  # drop the subcommand name
+    install_preonstar "$@"
 }
 
 main() {
