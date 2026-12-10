@@ -763,7 +763,8 @@ EOF
         systemctl enable signal-cli.service 2>/dev/null || true
     fi
     log_ok "signal-cli service created (enabled, not started)"
-    log_info "Link the account once: ${cli} -a ${number} link -n bc250"
+    log_info "Link the account once (same data dir as the service):"
+    log_info "  ${cli} --data-dir /var/lib/signal-cli -a ${number} link -n bc250"
     log_info "Then scan the QR from Signal > Linked devices and start the service."
 }
 
@@ -857,7 +858,7 @@ ask_chat_backend() {
         if ! command -v signal-cli >/dev/null 2>&1; then
             log_warn "signal-cli not found. Install Java 25 and signal-cli from"
             log_warn "https://github.com/AsamK/signal-cli/releases, then link this box:"
-            log_warn "  signal-cli -a ${number:-+NUMBER} link -n bc250"
+            log_warn "  signal-cli --data-dir /var/lib/signal-cli -a ${number:-+NUMBER} link -n bc250"
             log_warn "and scan the QR from Signal > Linked devices. Re-run '${0} configure' after."
         else
             log_info "signal-cli found: $(command -v signal-cli)"

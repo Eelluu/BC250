@@ -135,7 +135,7 @@ JSON-RPC on `127.0.0.1:7583`); the installer creates the service but does not li
 the account. Link it once:
 
 ```bash
-signal-cli -a +YOUR_BOT_NUMBER link -n bc250
+signal-cli --data-dir /var/lib/signal-cli -a +YOUR_BOT_NUMBER link -n bc250
 # scan the QR from Signal > Linked devices
 rc-service signal-cli start        # or systemctl start signal-cli
 ```
