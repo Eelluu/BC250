@@ -34,8 +34,14 @@
   "status.down": "ne répond pas",
   "status.na": "n/d",
 
-  "help.text": "**Commandes de Clawd**\n`/estado` — mode, modèle, file et état de llama-swap\n`/modo <assistant|smart|sleep>` — changer de mode\n`/imagen <prompt>` — générer une image (`modelo` : auto/zimage/qwen/hidream/flux2)\n`/investigar <sujet>` — recherche approfondie avec recherche web\n`/olvidar <clé>` — supprimer une préférence enregistrée\n`/ayuda` — cette liste\n\nVous pouvez aussi écrire normalement dans le salon ; les modes fonctionnent toujours par mot-clé.\nModèle d'image par défaut : `{image_model}`. Pour en forcer un autre en langage naturel, commencez le texte par `@zimage`, `@qwen`, `@hidream` ou `@flux2`.",
+  "help.text": "**Commandes de Clawd**\n`/{cmd_status}` — mode, modèle, file et état de llama-swap\n`/{cmd_mode} <assistant|intelligent|veille>` — changer de mode\n`/{cmd_image} <prompt>` — générer une image (`model` : auto/zimage/qwen/hidream/flux2)\n`/{cmd_research} <topic>` — recherche approfondie avec recherche web\n`/{cmd_forget} <key>` — supprimer une préférence enregistrée\n`/{cmd_help}` — cette liste\n\nVous pouvez aussi écrire normalement dans le salon ; les modes fonctionnent toujours par mot-clé.\nModèle d'image par défaut : `{image_model}`. Pour en forcer un autre en langage naturel, commencez le texte par `@zimage`, `@qwen`, `@hidream` ou `@flux2`.",
 
+  "cmd.name.status": "statut",
+  "cmd.name.mode": "mode",
+  "cmd.name.image": "image",
+  "cmd.name.research": "recherche",
+  "cmd.name.forget": "oublier",
+  "cmd.name.help": "aide",
   "cmd.modo": "Changer de mode",
   "cmd.imagen": "Générer une image avec le modèle local",
   "cmd.investigar": "Recherche approfondie avec recherche web",

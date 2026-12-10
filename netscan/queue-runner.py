@@ -1341,7 +1341,16 @@ IMAGE_MODEL_CHOICES = [
     app_commands.Choice(name=t("choice.img.flux2"), value="flux2"),
 ]
 
-HELP_TEXT = t("help.text", image_model=SD_IMAGE_MODEL)
+HELP_TEXT = t(
+    "help.text",
+    image_model=SD_IMAGE_MODEL,
+    cmd_status=t("cmd.name.status"),
+    cmd_mode=t("cmd.name.mode"),
+    cmd_image=t("cmd.name.image"),
+    cmd_research=t("cmd.name.research"),
+    cmd_forget=t("cmd.name.forget"),
+    cmd_help=t("cmd.name.help"),
+)
 
 
 def _status_text():
@@ -1448,7 +1457,7 @@ def _enqueue_direct(interaction, tool, arg, channel=None):
 def _register_slash_commands(tree):
     """Declare the bot's slash commands. Synced once from DiscordBot.on_ready."""
 
-    @tree.command(name="estado", description=t("cmd.estado"))
+    @tree.command(name=t("cmd.name.status"), description=t("cmd.estado"))
     async def estado(interaction: discord.Interaction):
         try:
             text = await asyncio.to_thread(_status_text)
@@ -1456,20 +1465,20 @@ def _register_slash_commands(tree):
             text = t("status.error", err=_exc_summary(e))
         await interaction.response.send_message(text, ephemeral=True)
 
-    @tree.command(name="modo", description=t("cmd.modo"))
-    @app_commands.choices(modo=MODE_CHOICES)
-    async def modo_cmd(interaction: discord.Interaction, modo: app_commands.Choice[str]):
-        text = await asyncio.to_thread(_apply_mode_request, modo.value)
+    @tree.command(name=t("cmd.name.mode"), description=t("cmd.modo"))
+    @app_commands.choices(mode=MODE_CHOICES)
+    async def modo_cmd(interaction: discord.Interaction, mode: app_commands.Choice[str]):
+        text = await asyncio.to_thread(_apply_mode_request, mode.value)
         await interaction.response.send_message(text)
 
-    @tree.command(name="imagen", description=t("cmd.imagen"))
-    @app_commands.describe(prompt=t("cmd.param.prompt"), modelo=t("cmd.param.model"))
-    @app_commands.choices(modelo=IMAGE_MODEL_CHOICES)
+    @tree.command(name=t("cmd.name.image"), description=t("cmd.imagen"))
+    @app_commands.describe(prompt=t("cmd.param.prompt"), model=t("cmd.param.model"))
+    @app_commands.choices(model=IMAGE_MODEL_CHOICES)
     async def imagen(interaction: discord.Interaction, prompt: str,
-                     modelo: app_commands.Choice[str] = None):
+                     model: app_commands.Choice[str] = None):
         await interaction.response.defer(thinking=True)
         thread = await _direct_channel(interaction, f"🎨 {prompt}")
-        chosen = modelo.value if modelo else SD_IMAGE_MODEL
+        chosen = model.value if model else SD_IMAGE_MODEL
         arg = f"--model={chosen} {prompt}"
         if _enqueue_direct(interaction, 'generate-image', arg, thread):
             await interaction.followup.send(
@@ -1477,23 +1486,23 @@ def _register_slash_commands(tree):
         else:
             await interaction.followup.send(t("chat.no_worker"))
 
-    @tree.command(name="investigar", description=t("cmd.investigar"))
-    @app_commands.describe(consulta=t("cmd.param.topic"))
-    async def investigar(interaction: discord.Interaction, consulta: str):
+    @tree.command(name=t("cmd.name.research"), description=t("cmd.investigar"))
+    @app_commands.describe(topic=t("cmd.param.topic"))
+    async def investigar(interaction: discord.Interaction, topic: str):
         await interaction.response.defer(thinking=True)
-        thread = await _direct_channel(interaction, f"🔬 {consulta}")
-        if _enqueue_direct(interaction, 'research', consulta, thread):
+        thread = await _direct_channel(interaction, f"🔬 {topic}")
+        if _enqueue_direct(interaction, 'research', topic, thread):
             await interaction.followup.send(t("research.queued", thread=thread.mention))
         else:
             await interaction.followup.send(t("chat.no_worker"))
 
-    @tree.command(name="olvidar", description=t("cmd.olvidar"))
-    @app_commands.describe(clave=t("cmd.param.key"))
-    async def olvidar(interaction: discord.Interaction, clave: str):
-        text = await asyncio.to_thread(_forget_pref, clave)
+    @tree.command(name=t("cmd.name.forget"), description=t("cmd.olvidar"))
+    @app_commands.describe(key=t("cmd.param.key"))
+    async def olvidar(interaction: discord.Interaction, key: str):
+        text = await asyncio.to_thread(_forget_pref, key)
         await interaction.response.send_message(text, ephemeral=True)
 
-    @tree.command(name="ayuda", description=t("cmd.ayuda"))
+    @tree.command(name=t("cmd.name.help"), description=t("cmd.ayuda"))
     async def ayuda(interaction: discord.Interaction):
         await interaction.response.send_message(HELP_TEXT, ephemeral=True)
 

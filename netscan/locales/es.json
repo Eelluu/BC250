@@ -34,8 +34,14 @@
   "status.down": "no responde",
   "status.na": "n/d",
 
-  "help.text": "**Comandos de Clawd**\n`/estado` — modo, modelo, cola y salud de llama-swap\n`/modo <asistente|inteligente|dormir>` — cambiar de modo\n`/imagen <prompt>` — generar una imagen (`modelo`: auto/zimage/qwen/hidream/flux2)\n`/investigar <consulta>` — investigación profunda con búsqueda web\n`/olvidar <clave>` — borrar una preferencia guardada\n`/ayuda` — esta lista\n\nTambién puedes escribir normal en el canal; los modos siguen funcionando por palabra clave.\nModelo de imagen por defecto: `{image_model}`. Para forzar otro en lenguaje natural, empieza el texto con `@zimage`, `@qwen`, `@hidream` o `@flux2`.",
+  "help.text": "**Comandos de Clawd**\n`/{cmd_status}` — modo, modelo, cola y salud de llama-swap\n`/{cmd_mode} <asistente|inteligente|dormir>` — cambiar de modo\n`/{cmd_image} <prompt>` — generar una imagen (`model`: auto/zimage/qwen/hidream/flux2)\n`/{cmd_research} <topic>` — investigación profunda con búsqueda web\n`/{cmd_forget} <key>` — borrar una preferencia guardada\n`/{cmd_help}` — esta lista\n\nTambién puedes escribir normal en el canal; los modos siguen funcionando por palabra clave.\nModelo de imagen por defecto: `{image_model}`. Para forzar otro en lenguaje natural, empieza el texto con `@zimage`, `@qwen`, `@hidream` o `@flux2`.",
 
+  "cmd.name.status": "estado",
+  "cmd.name.mode": "modo",
+  "cmd.name.image": "imagen",
+  "cmd.name.research": "investigar",
+  "cmd.name.forget": "olvidar",
+  "cmd.name.help": "ayuda",
   "cmd.modo": "Cambiar de modo",
   "cmd.imagen": "Generar una imagen con el modelo local",
   "cmd.investigar": "Investigación profunda con búsqueda web",

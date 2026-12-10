@@ -117,7 +117,9 @@ bee.cpp or PreonStar — llama-swap does not care which binary is behind a model
 ## 6. Discord agent
 
 - Chat with streaming, tool calls (`EXEC: ...`), long-term memory and lessons.
-- Slash commands: `/estado`, `/modo`, `/imagen`, `/investigar`, `/olvidar`, `/ayuda`.
+- Slash commands follow `BOT_LANG`: `/status`, `/mode`, `/image`, `/research`, `/forget`,
+  `/help` in English; `/estado`… in Spanish; `/modus`, `/bild`… in German; `/statut`,
+  `/recherche`… in French.
 - Scheduled jobs (`jobs.json`) for career search, music discovery, security feeds, digests,
   weather, system monitoring and more. Reports are written as `latest-digest.md`.
 - Images/video via stable-diffusion.cpp, audio via whisper.cpp, PDF text + OCR.

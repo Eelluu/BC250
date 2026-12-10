@@ -116,7 +116,8 @@ PreonStar — llama-swap ist das egal). Eine Sperrstunde um 01:00 schaltet smart
 ## 6. Discord-Agent
 
 - Chat mit Streaming, Tool-Aufrufen (`EXEC: ...`), Langzeitgedächtnis und Lektionen.
-- Slash-Befehle: `/estado`, `/modo`, `/imagen`, `/investigar`, `/olvidar`, `/ayuda`.
+- Slash-Befehle folgen `BOT_LANG`: `/status`, `/modus`, `/bild`, `/recherche`, `/vergessen`,
+  `/hilfe` (Spanisch: `/estado`…, Englisch: `/mode`…, Französisch: `/statut`…).
 - Geplante Jobs (`jobs.json`) für Jobsuche, Musik, Sicherheits-Feeds, Digests, Wetter,
   Systemüberwachung u. a. Berichte als `latest-digest.md`.
 - Bilder/Video über stable-diffusion.cpp, Audio über whisper.cpp, PDF-Text + OCR.

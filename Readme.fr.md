@@ -116,7 +116,8 @@ bee.cpp ou PreonStar — llama-swap s'en moque). Un couvre-feu à 01:00 bascule 
 ## 6. Agent Discord
 
 - Chat en streaming, appels d'outils (`EXEC: ...`), mémoire à long terme et leçons.
-- Commandes slash : `/estado`, `/modo`, `/imagen`, `/investigar`, `/olvidar`, `/ayuda`.
+- Les commandes slash suivent `BOT_LANG` : `/statut`, `/mode`, `/image`, `/recherche`,
+  `/oublier`, `/aide` (espagnol : `/estado`…, anglais : `/status`…, allemand : `/modus`…).
 - Jobs planifiés (`jobs.json`) : recherche d'emploi, musique, flux sécurité, digests, météo,
   supervision système, etc. Rapports dans `latest-digest.md`.
 - Images/vidéos via stable-diffusion.cpp, audio via whisper.cpp, texte PDF + OCR.

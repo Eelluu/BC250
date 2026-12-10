@@ -34,8 +34,14 @@
   "status.down": "antwortet nicht",
   "status.na": "k. A.",
 
-  "help.text": "**Clawd-Befehle**\n`/estado` — Modus, Modell, Warteschlange und llama-swap-Status\n`/modo <assistant|smart|sleep>` — Modus wechseln\n`/imagen <prompt>` — Bild erzeugen (`modelo`: auto/zimage/qwen/hidream/flux2)\n`/investigar <thema>` — tiefgehende Recherche mit Websuche\n`/olvidar <schlüssel>` — gespeicherte Präferenz löschen\n`/ayuda` — diese Liste\n\nDu kannst auch einfach im Kanal schreiben; die Modi reagieren weiterhin auf Stichwörter.\nStandard-Bildmodell: `{image_model}`. Erzwinge ein anderes in natürlicher Sprache, indem du den Text mit `@zimage`, `@qwen`, `@hidream` oder `@flux2` beginnst.",
+  "help.text": "**Clawd-Befehle**\n`/{cmd_status}` — Modus, Modell, Warteschlange und llama-swap-Status\n`/{cmd_mode} <assistent|smart|schlafen>` — Modus wechseln\n`/{cmd_image} <prompt>` — Bild erzeugen (`model`: auto/zimage/qwen/hidream/flux2)\n`/{cmd_research} <topic>` — tiefgehende Recherche mit Websuche\n`/{cmd_forget} <key>` — gespeicherte Präferenz löschen\n`/{cmd_help}` — diese Liste\n\nDu kannst auch einfach im Kanal schreiben; die Modi reagieren weiterhin auf Stichwörter.\nStandard-Bildmodell: `{image_model}`. Erzwinge ein anderes in natürlicher Sprache, indem du den Text mit `@zimage`, `@qwen`, `@hidream` oder `@flux2` beginnst.",
 
+  "cmd.name.status": "status",
+  "cmd.name.mode": "modus",
+  "cmd.name.image": "bild",
+  "cmd.name.research": "recherche",
+  "cmd.name.forget": "vergessen",
+  "cmd.name.help": "hilfe",
   "cmd.modo": "Modus wechseln",
   "cmd.imagen": "Ein Bild mit dem lokalen Modell erzeugen",
   "cmd.investigar": "Tiefgehende Recherche mit Websuche",

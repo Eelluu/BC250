@@ -34,8 +34,14 @@
   "status.down": "not responding",
   "status.na": "n/a",
 
-  "help.text": "**Clawd commands**\n`/estado` — mode, model, queue and llama-swap health\n`/modo <assistant|smart|sleep>` — change mode\n`/imagen <prompt>` — generate an image (`modelo`: auto/zimage/qwen/hidream/flux2)\n`/investigar <topic>` — deep research with web search\n`/olvidar <key>` — delete a saved preference\n`/ayuda` — this list\n\nYou can also just type in the channel; modes still work by keyword.\nDefault image model: `{image_model}`. To force another one in natural language, start the text with `@zimage`, `@qwen`, `@hidream` or `@flux2`.",
+  "help.text": "**Clawd commands**\n`/{cmd_status}` — mode, model, queue and llama-swap health\n`/{cmd_mode} <assistant|smart|sleep>` — change mode\n`/{cmd_image} <prompt>` — generate an image (`model`: auto/zimage/qwen/hidream/flux2)\n`/{cmd_research} <topic>` — deep research with web search\n`/{cmd_forget} <key>` — delete a saved preference\n`/{cmd_help}` — this list\n\nYou can also just type in the channel; modes still work by keyword.\nDefault image model: `{image_model}`. To force another one in natural language, start the text with `@zimage`, `@qwen`, `@hidream` or `@flux2`.",
 
+  "cmd.name.status": "status",
+  "cmd.name.mode": "mode",
+  "cmd.name.image": "image",
+  "cmd.name.research": "research",
+  "cmd.name.forget": "forget",
+  "cmd.name.help": "help",
   "cmd.modo": "Change mode",
   "cmd.imagen": "Generate an image with the local model",
   "cmd.investigar": "Deep research with web search",
