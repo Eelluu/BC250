@@ -139,6 +139,50 @@ def _prune_tmp(max_age_days=1):
     return freed, count
 
 
+SEARXNG_CONTAINER = os.environ.get("SEARXNG_CONTAINER", "searxng")
+_searxng_was_running = False
+
+
+def _searxng_running():
+    try:
+        r = subprocess.run(
+            ["podman", "inspect", "-f", "{{.State.Running}}", SEARXNG_CONTAINER],
+            capture_output=True, text=True, timeout=10,
+        )
+        return r.stdout.strip() == "true"
+    except Exception:
+        return False
+
+
+def _searxng_mode(old, new):
+    """Smart mode is programming over the API: no research jobs, no SearXNG.
+
+    Stop the container to give ~160-220 MB back to the model, and only restart
+    it when returning to assistant IF it was running before (never resurrect a
+    service the owner stopped by hand).
+    """
+    global _searxng_was_running
+    if new == 'smart':
+        if not _searxng_running():
+            _searxng_was_running = False
+            return
+        try:
+            subprocess.run(["podman", "stop", "-t", "20", SEARXNG_CONTAINER],
+                           capture_output=True, timeout=60)
+            _searxng_was_running = True
+            log("  SEARXNG: stopped for smart mode (~160-220 MB freed)")
+        except Exception as e:
+            log(f"  SEARXNG: stop failed: {_exc_summary(e)}")
+    elif new == 'assistant' and _searxng_was_running:
+        try:
+            subprocess.run(["podman", "start", SEARXNG_CONTAINER],
+                           capture_output=True, timeout=120)
+            _searxng_was_running = False
+            log("  SEARXNG: started again")
+        except Exception as e:
+            log(f"  SEARXNG: start failed: {_exc_summary(e)}")
+
+
 def _on_mode_change(old, new):
     """Clean up after a mode switch.
 
@@ -158,6 +202,7 @@ def _on_mode_change(old, new):
         log(f"  TMP: removed {count} leftover file(s), {freed / 1048576:.1f} MiB")
     else:
         log("  TMP: nothing stale to remove")
+    _searxng_mode(old, new)
 
 
 # ─── Stable Diffusion ──────────────────────────────────────────────────────

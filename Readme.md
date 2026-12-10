@@ -108,7 +108,7 @@ Mode switching works by keyword or `/modo`:
 | Mode | What it does |
 |---|---|
 | **assistant** (`asistente`) | Daily mode. Loads `LLM_MODEL`, cron jobs run. |
-| **smart** (`inteligente`) | Programming mode. Preloads `LLM_SMART_MODEL` and leaves it resident; Discord is paused, cron jobs are skipped, the model is exposed at `:8080`. |
+| **smart** (`inteligente`) | Programming mode. Preloads `LLM_SMART_MODEL` and leaves it resident; Discord is paused, cron jobs are skipped, the model is exposed at `:8080`. SearXNG is stopped too (~160–220 MB back) and started again on return to assistant if it was running. |
 | **sleep** (`dormir`) | Stops llama-swap, frees VRAM. Cron jobs start the model again when needed. |
 
 `LLM_SMART_MODEL` is whatever model you gave the `smart` role in the model menu (llama.cpp,
