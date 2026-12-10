@@ -4,6 +4,7 @@
 — Alpine Linux, OpenRC, llama.cpp (Vulkan), llama-swap, PreonStar (BCQ) en option.
 
 > Autres langues : [English](Readme.md) · [Español](Readme.es.md) · [Deutsch](Readme.de.md)
+> Manuel complet en français : [Readme.fr.full.md](Readme.fr.full.md)
 
 ---
 

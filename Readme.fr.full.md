@@ -1264,14 +1264,14 @@ Publiées une fois par processus à la connexion. Une synchronisation de guilde 
 
 | Commande | Ce qu'elle fait |
 |---------|--------------|
-| `/estado` | Mode, modèle de chat, état du streaming, tâche active, file de chat, médias différés, approbations en attente, santé de llama-swap, modèles disponibles |
-| `/modo <asistente\|inteligente\|dormir>` | Change de mode de façon déterministe (même effet que les mots-clés du §5.12, sans deviner) |
-| `/imagen <prompt>` | Génère une image dans un nouveau fil |
-| `/investigar <consulta>` | Session de recherche approfondie dans un nouveau fil |
-| `/olvidar <clave>` | Supprime une préférence enregistrée |
-| `/ayuda` | Liste des commandes |
+| `/statut` | Mode, modèle de chat, état du streaming, tâche active, file de chat, médias différés, approbations en attente, santé de llama-swap, modèles disponibles |
+| `/mode <asistente\|inteligente\|dormir>` | Change de mode de façon déterministe (même effet que les mots-clés du §5.12, sans deviner) |
+| `/image <prompt>` | Génère une image dans un nouveau fil |
+| `/recherche <consulta>` | Session de recherche approfondie dans un nouveau fil |
+| `/oublier <clave>` | Supprime une préférence enregistrée |
+| `/aide` | Liste des commandes |
 
-Les commandes lourdes ne tournent jamais sur la boucle d'événements Discord : `/imagen` et `/investigar` diffèrent l'interaction et confient le travail au thread de chat (§5.3), afin qu'une image d'une minute ou une session de recherche de trente minutes ne puisse pas figer le bot.
+Les commandes lourdes ne tournent jamais sur la boucle d'événements Discord : `/image` et `/recherche` diffèrent l'interaction et confient le travail au thread de chat (§5.3), afin qu'une image d'une minute ou une session de recherche de trente minutes ne puisse pas figer le bot.
 
 ### 5.3 Architecture du chat
 
@@ -1340,14 +1340,14 @@ Les deux arrivent sous forme d'embed Discord avec les boutons **Aprobar / Rechaz
 
 ### 5.5 Image, vidéo et upscale via le chat
 
-Demandez dans le fil, ou utilisez `/imagen <prompt>`. Le modèle émet `EXEC: generate-image <prompt>` (ou `edit-image`, `upscale-image`, `generate-video`) et queue-runner s'en charge de façon synchrone :
+Demandez dans le fil, ou utilisez `/image <prompt>`. Le modèle émet `EXEC: generate-image <prompt>` (ou `edit-image`, `upscale-image`, `generate-video`) et queue-runner s'en charge de façon synchrone :
 
 1. Arrêter llama-swap — le modèle de diffusion a besoin de la VRAM
 2. Exécuter `sd-cli` avec le modèle d'image préféré (§6.1 : Z-Image Turbo, sinon Qwen-Image 2.1, sinon HiDream-O1, sinon FLUX)
 3. Envoyer l'image dans le fil, plus un upscale 4× ESRGAN (omis pour Z-Image, qui rend déjà en 1024)
 4. Redémarrer llama-swap et attendre que le LLM réponde à nouveau
 
-**Modèle par requête :** `SD_IMAGE_MODEL` (`.env`) définit le défaut ; `auto` préfère **Z-Image Turbo** quand ses fichiers sont présents. `/imagen` accepte un argument optionnel `modelo` (`auto`, `zimage`, `qwen`, `hidream`, `flux2`) et, en chat simple, un préfixe `@zimage` / `@qwen` / `@hidream` dans l'invite en force un. Demander un modèle dont les fichiers manquent le signale au lieu d'en substituer un autre silencieusement.
+**Modèle par requête :** `SD_IMAGE_MODEL` (`.env`) définit le défaut ; `auto` préfère **Z-Image Turbo** quand ses fichiers sont présents. `/image` accepte un argument optionnel `modelo` (`auto`, `zimage`, `qwen`, `hidream`, `flux2`) et, en chat simple, un préfixe `@zimage` / `@qwen` / `@hidream` dans l'invite en force un. Demander un modèle dont les fichiers manquent le signale au lieu d'en substituer un autre silencieusement.
 
 Le bot ne peut pas discuter pendant cette exécution, ce qui explique précisément pourquoi le travail média est refusé ou différé dès qu'une tâche cron est active (§5.3) plutôt que d'arrêter llama-swap en dessous.
 
@@ -1374,3 +1374,1914 @@ Les préférences mémorisées, leçons et corrections sont injectées sous form
 | Démarrage à froid (rechargement du modèle) | 30–60 s |
 | Transcription de note vocale (≤ 40 s) | 3–5 s |
 | Analyse vision (photo → description) | ~40–80 s |
+| Génération d'image / vidéo | voir §6 |
+| Upscale ESRGAN 4× (à la demande) | ~25 s |
+
+Le streaming (§5.3) n'accélère pas la génération, mais les premiers tokens arrivent dans le message dès que le modèle commence à parler, si bien que l'attente *perçue* correspond au prefill plutôt qu'au prefill + la génération complète.
+
+### 5.8 Analyse vision
+
+Envoyez une photo **sans** mot-clé d'édition (sans « dessine », « génère », « crée ») et le bot l'analyse avec le modèle de chat multimodal : un seul modèle sert à la fois pour le texte et la vision (Gemma 4 12B est nativement multimodal), et l'image est envoyée encodée en base64 au point de terminaison `/v1/chat/completions` compatible OpenAI de llama-swap.
+
+```
+  User: [photo of a circuit board] "what chip is this?"
+  Router: image + non-edit text → vision analysis
+  Model: "That's an STM32F407 — the LQFP-100 package, 168 MHz Cortex-M4."
+```
+
+**Comment on décide entre édition et analyse :**
+
+| Entrée | Mots-clés détectés | Action |
+|-------|:-----------------:|--------|
+| Photo + « rends-la cyberpunk » | ✓ édition | → édition d'image (§5.5) |
+| Photo + « qu'est-ce que c'est ? » | ✗ | → analyse vision |
+| Photo (sans texte) | ✗ | → analyse vision |
+
+**Exemple — sortie vision réelle du chatbot :**
+
+![Shadow & Marshall on a floppy disk](images/shadow-marshall-floppy.jpg)
+
+Cette photo a été envoyée au bot sans texte. Le modèle `qwen3.5:9b` a produit la description suivante (légèrement remaniée pour la mise en forme) :
+
+> C'est une photo charmante et nostalgique montrant deux petites figurines posées sur une disquette bleue de 3,5 pouces, elle-même posée sur une table extérieure grise.
+>
+> **Figurines :**
+> - À gauche : un hérisson noir avec des rayures rouges sur la tête et un museau jaune — **Shadow the Hedgehog** de la série *Sonic the Hedgehog*, debout sur une petite base circulaire noire.
+> - À droite : un chiot dalmatien blanc portant un casque de pompier rouge et un collier jaune avec une médaille en forme de cœur rouge — **Marshall** de *PAW Patrol*, assis bien droit.
+>
+> **Disquette :** une disquette classique de 3,5 pouces portant les mentions « 2HD 1.44 MB » et « INDEX » (à l'envers sur l'image). La zone de l'étiquette présente des lignes horizontales comme du papier réglé, ce qui renforce l'esthétique rétro.
+>
+> **Arrière-plan :** un jardin flou avec de l'herbe verte, des buissons et des guirlandes lumineuses à ampoules de verre transparent suspendues au-dessus.
+>
+> **Ambiance générale :** la combinaison de personnages de la culture pop moderne (Shadow et Marshall) avec une technologie rétro (la disquette) crée une présentation amusante, geek et légèrement fantaisiste. C'est un beau mélange de nostalgie et de fandom !
+
+Il s'agit de la sortie brute d'un modèle d'environ 9,7 milliards de paramètres tournant sur le GPU Vulkan de la BC-250 — sans API cloud, sans prétraitement.
+
+**Deuxième exemple — ordinateur portable vintage dans un jardin :**
+
+![Laptop in garden](images/laptop-garden.jpg)
+
+Même modèle, même matériel, photo différente — envoyée avec « Décris cette photo en détail » :
+
+> C'est une photographie extérieure soigneusement composée, baignée de soleil, mettant en scène une technologie vintage et une fantaisie ludique sur un balcon ou une terrasse.
+>
+> **Sujet principal — l'ordinateur portable vintage :**
+> Au centre du cadre se trouve un **Sharp PC-4600**, un ordinateur portable japonais des années 1980 rare et très collectionné. Il est logé dans un châssis massif et rectangulaire aux angles arrondis, dans un plastique beige ou brun discret — typique de l'esthétique de cette époque. L'écran est noir et éteint, encadré par un large bord. Sous l'écran, une étiquette argentée indique « SHARP PC-4600 ». Le clavier comprend des touches QWERTY standard, des touches de fonction, un pavé numérique et des commandes système comme POWER, LOW BATTERY, DRIVE A/B.
+>
+> **Objet secondaire — voiture jouet Paw Patrol :**
+> À droite de l'ordinateur portable repose une voiture jouet colorée tirée du dessin animé pour enfants *Paw Patrol*. C'est Rocky, le chiot vert du recyclage, assis dans son camion-poubelle emblématique. Le jouet est en plastique vert et orange vif, avec des accents gris et de petites roues. Rocky porte son casque blanc caractéristique orné d'un logo de patte. Cette juxtaposition crée un contraste amusant entre nostalgie high-tech et jouets d'enfance.
+>
+> **Cadre — balcon/terrasse extérieure :**
+> La scène se déroule dehors, sur un pont en bois ou une table à lattes. Derrière les sujets court une rambarde métallique moderne à barreaux verticaux et main courante horizontale, garnie d'ampoules transparentes en forme de cristal — certaines brillant doucement, d'autres éteintes. Au-delà de la rambarde s'étend un jardin luxuriant : herbe verte, buissons feuillus et grands arbres à feuilles persistantes sous un ciel bleu pâle.
+>
+> **Ambiance et atmosphère :**
+> L'image évoque une nostalgie tranquille mêlée à une légèreté amusante. L'ordinateur vintage parle de l'aube de l'informatique personnelle — maladroite mais pionnière — tandis que le jouet Paw Patrol apporte innocence et humour. Le décor naturel ajoute sérénité et chaleur, donnant l'impression d'un après-midi détendu passé à admirer des curiosités.
+
+**Détail clé (modèle vision 9B) :** le modèle exige `"think": false` dans l'appel API. Avec la réflexion activée, il ne produit que des tokens de réflexion masqués et renvoie une réponse visible vide. Découvert via 7 tests itératifs (les tests 1 à 6 renvoyaient tous un contenu vide).
+
+> **La vision sur la pile de l'ère Ollama (v7) :** le modèle MoE alors utilisé (qwen3.5-35b-a3b-iq2m) **ne gérait pas les images via le chemin local Ollama/GGUF** — les requêtes d'image renvoyaient HTTP 500 dans cette configuration. Bien que le Qwen3.5-35B-A3B amont soit décrit comme multimodal ([carte HuggingFace](https://huggingface.co/Qwen/Qwen3.5-35B-A3B), [bibliothèque Ollama](https://ollama.com/library/qwen3.5)), le déploiement local n'exposait pas de vision fonctionnelle, si bien que les tâches d'image étaient routées vers le 9B. Le déploiement llama-swap v10 utilise un seul modèle de chat nativement multimodal pour le texte et la vision.
+
+### 5.9 Transcription audio
+
+Envoyez une note vocale dans un fil et le bot la transcrit à l'aide de [whisper.cpp](https://github.com/ggml-org/whisper.cpp) avec accélération GPU Vulkan :
+
+```
+  User: [voice note, 15 seconds, Polish]
+  Router: audio/* → whisper-cli (auto language detection)
+  Whisper: "Hej, sprawdź mi pogodę na jutro" (pl, 15.2s audio)
+  Router: → feed transcription to LLM for response
+  LLM:   "Jutro 18°C, częściowe zachmurzenie..."
+```
+
+**Installation de Whisper sur BC-250 :**
+
+| Composant | Valeur |
+|-----------|-------|
+| Runtime | whisper.cpp (Vulkan, compilé depuis les sources) |
+| Modèle | ggml-large-v3-turbo (1,6 Go) |
+| Binaire | `/opt/whisper.cpp/build/bin/whisper-cli` |
+| Threads | 6 (tous les cœurs Zen 2) |
+| Langue | Détection automatique (EN/PL confirmés) |
+
+#### Pourquoi large-v3-turbo et non large-v3 ?
+
+Les deux modèles ont été benchmarkés avec de la vraie parole de synthèse anglaise (flite) sur trois durées. La différence de vitesse est modeste (~2×), mais **la mémoire est le facteur décisif** — le plus grand modèle ne tient pas à côté d'Ollama dans 16 Go.
+
+**Comparaison de vitesse :**
+
+![Whisper Wall Time](images/charts/whisper-wall-time.png)
+
+| Audio | large-v3-turbo | large-v3 | Accélération |
+|:-----:|:--------------:|:--------:|:-------:|
+| 3,6 s | 3,3 s | 7,9 s | 2,4× |
+| 18,2 s | 3,5 s | 8,9 s | 2,6× |
+| 39,2 s | 4,3 s | 8,1 s | 1,9× |
+
+**Le problème de mémoire :**
+
+La BC-250 dispose de 16 Go au total (UMA — partagés entre CPU et GPU). Le qwen3.5-35b-a3b-iq2m (Qwen MoE) en occupe 10,6 Go. L'OS et les tampons nécessitent ~3,5 Go. Le budget mémoire ressemble alors à ceci :
+
+![Whisper Memory Budget](images/charts/whisper-memory-budget.png)
+
+| Scénario | Ollama | Whisper | OS/tampons | Total | Tient dans 16 Go ? |
+|----------|:------:|:-------:|:----------:|:-----:|:-----------:|
+| Ollama seul | 10,6 Go | — | 3,5 Go | 14,1 Go | ✅ 1,9 Go libres |
+| + large-v3-turbo | 10,6 Go | 1,6 Go | 3,5 Go | 15,7 Go | ✅ 0,3 Go libres |
+| + large-v3 | 10,6 Go | 2,9 Go | 3,5 Go | 17,0 Go | ❌ Débordement de 1,0 Go → swap |
+
+Quand le total dépasse 16 Go, le noyau pousse des pages vers le swap NVMe. Cela se traduit par un delta de swap mesurable :
+
+![Whisper Memory Impact](images/charts/whisper-memory.png)
+
+large-v3 pousse ~1 Go dans le swap au premier chargement. large-v3-turbo n'a provoqué aucune augmentation de swap mesurable lors des tests. Une fois les pages évincées, les exécutions suivantes de large-v3 peuvent afficher un delta de swap nul (le test de 39 s) parce que ces pages avaient déjà été échangées par les exécutions précédentes — mais les dégâts (pression sur le swap, pics de latence) ont déjà eu lieu.
+
+**La qualité est comparable.** Les deux modèles ont été testés sur un extrait de 39 s sur les systèmes embarqués (TTS flite). Les deux ont produit les mêmes artefacts de synthèse (« kilobots » pour « kilobytes », « Wipcomer » pour « libcamera »). Les deux ont montré des performances comparables sur de la parole robotique.
+
+**Verdict :** large-v3-turbo — 2× plus rapide, 45 % plus petit, aucune pression de swap observable lors des tests sur cette installation. La différence de qualité n'était pas distinguable lors de ces tests.
+
+### 5.10 Mémoire, compétences et auto-amélioration
+
+Le bot accumule du contexte sur son propriétaire et sur lui-même, dans `data/clawd-memory.json` :
+
+| Commande | Effet |
+|---------|--------|
+| `save-memory <key> <value>` / `forget-memory <key>` / `list-memory` | Préférences persistantes (« recuerda que… ») |
+| `add-lesson <text>` | Quelque chose d'appris lors d'une conversation |
+| `add-correction <wrong> -> <correct>` | Une paire explicite erreur/correction |
+
+Les leçons et corrections sont périodiquement compressées par le LLM en un court **profil** injecté dans chaque invite système — la même idée de « compression des anciens tours » que la fenêtre d'historique (§5.3), appliquée à la mémoire. Cela garde l'invite courte au lieu de faire croître une liste sans fin.
+
+Au-delà de la mémoire, le modèle peut étendre sa propre boîte à outils : `add-function <name> "desc" "cmd"` enregistre une compétence réutilisable, et `tool-help <name>` renvoie la syntaxe complète d'un outil à la demande au lieu d'embarquer la documentation de chaque outil dans l'invite à chaque tour. Les nouveaux scripts et modifications de fichiers passent par le flux d'approbation du §5.4.1.
+
+### 5.11 Sélection du modèle
+
+Le modèle de chat est `LLM_MODEL` dans `.env`, et il doit correspondre à un nom dans le `config.yaml` de `llama-swap` (le menu des modèles de l'installateur le réécrit). queue-runner envoie ce nom à chaque requête et llama-swap charge le modèle — le choix du modèle est une décision de déploiement, pas un algorithme de routage interne au bot. Les vitesses, plafonds de contexte et scores de qualité des modèles benchmarkés sur cette carte se trouvent au §4.
+
+> ⚠️ `LLM_FALLBACK_MODEL` et `LLM_SMART_MODEL` sont toujours lus dans `SIGNAL_FALLBACK_MODEL` / `SIGNAL_SMART_MODEL`, mais **rien dans la v10 ne les utilise** — le routeur automatique par message auquel ils appartenaient a été supprimé. Ce sont aujourd'hui des configurations mortes : un modèle de repli n'est *pas* sélectionné automatiquement, donc branchez-les ou supprimez-les.
+
+### 5.12 Modes — assistant, intelligent, sommeil
+
+Trois modes, commutables par mot-clé dans le chat ou de façon déterministe avec `/mode` :
+
+| Mode | Effet |
+|------|--------|
+| **assistant** (défaut) | Fonctionnement normal : les tâches cron tournent, le modèle léger répond |
+| **intelligent** | Met en pause les tâches cron dépendant du LLM pour libérer la VRAM, puis vous utilisez llama-swap directement depuis votre ordinateur portable (il charge le modèle que vous demandez) |
+| **sommeil** | Arrête llama-swap pour libérer le GPU. Les tâches cron qui ont besoin du LLM le démarrent elles-mêmes et l'arrêtent ensuite |
+
+Les tâches sont aussi suspendues pendant `USEFUL_HOURS_START`–`USEFUL_HOURS_END` (09:00–21:00 par défaut), et un **couvre-feu** force le retour du mode intelligent au mode sommeil après `SMART_MODE_CURFEW_HOUR`, afin qu'un mode oublié ne puisse pas maintenir la machine occupée toute la nuit.
+
+### 5.13 Agent de recherche
+
+`/recherche <consulta>` (ou une phrase comme « investiga… ») confie la question à `research_agent.py`, une boucle multi-étapes avec sa propre boîte à outils : `web_search` (DuckDuckGo via `ddgr`), `web_fetch`, `run_cmd`, `read_file`, `write_file`, `list_dir`. Jusqu'à 30 étapes / 30 minutes, avec la progression rapportée dans le fil et un résumé étape par étape à la fin.
+
+Deux garde-fous comptent ici. Les commandes qui ne figurent pas sur la liste sûre s'exécutent dans un bac à sable [bubblewrap](https://github.com/containers/bubblewrap) — répertoires système en lecture seule, répertoire de travail inscriptible, espaces de noms PID/IPC/UTS et réseau isolés — et chaque session vit dans son propre répertoire sous `data/research/`, nettoyé après 24 h. L'invite impose aussi le recoupement : un fait ne doit pas être affirmé à partir d'une seule source, et les affirmations techniques doivent être vérifiées dans la documentation officielle, pas dans des billets de blog.
+
+---
+
+## 6. Génération d'images
+
+Stable Diffusion via [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) avec backend Vulkan natif.
+
+<details>
+<summary>▸ Compiler depuis les sources</summary>
+
+```bash
+sudo dnf install -y vulkan-headers vulkan-loader-devel glslc git cmake gcc g++ make
+cd /opt && sudo git clone --recursive https://github.com/leejet/stable-diffusion.cpp.git
+sudo chown -R $(whoami) /opt/stable-diffusion.cpp && cd stable-diffusion.cpp
+mkdir -p build && cd build
+# SD_SERVER_BUILD_FRONTEND=OFF skips the sd-server web UI (pnpm/Corepack), which
+# fails on a stock box and is not needed: only sd-cli is used.
+cmake .. -DSD_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DSD_SERVER_BUILD_FRONTEND=OFF
+make -j$(nproc) sd-cli
+```
+
+</details>
+
+### 6.1 Modèles
+
+> Les téléchargements utilisent la CLI HuggingFace (`hf`), le même outil que `install.sh`. `sudo ./install.sh configure` automatise chacun des blocs ci-dessous et écrit les chemins résultants dans `.env`. Sur un `huggingface_hub` plus ancien, le binaire s'appelle encore `huggingface-cli`.
+
+**Z-Image Turbo** — DiT distillé et modèle d'image par défaut ici : 8 étapes à cfg 1.0 avec un encodeur de texte 4B, donc plusieurs fois plus rapide que Qwen-Image 2.1 pour ~6 Go au total :
+
+```bash
+mkdir -p /opt/stable-diffusion.cpp/models/z_image && cd /opt/stable-diffusion.cpp/models/z_image
+# Diffusion model (3.7 GB at Q4_K)
+hf download leejet/Z-Image-Turbo-GGUF z_image_turbo-Q4_K.gguf --local-dir .
+# Qwen3-4B text encoder (2.4 GB) — NOT the Qwen3-VL-8B that Qwen-Image 2.1 uses
+hf download unsloth/Qwen3-4B-Instruct-2507-GGUF Qwen3-4B-Instruct-2507-Q4_K_M.gguf --local-dir .
+# VAE: reuses the FLUX ae.safetensors already present for FLUX.1 — nothing to download
+```
+
+> Mémoire : 3,7 Go (diffusion) + 2,4 Go (encodeur) + 0,3 Go (VAE) ≈ **6,4 Go**. Si `SD_ZIMAGE_VAE` est laissé vide, on retombe sur `$SD_MODELS_DIR/flux/ae.safetensors`.
+>
+> **Turbo est distillé :** `SD_ZIMAGE_STEPS=8`, `SD_ZIMAGE_CFG_SCALE=1.0`, `SD_ZIMAGE_SIZE=1024`. À cfg 1.0, il n'y a pas de guidage, donc une invite négative ne fait rien ; réutiliser le cfg 6.0 / 20 étapes de Qwen brûle l'image. Texte-vers-image uniquement — pas d'édition d'image, pas de canal alpha.
+
+**Qwen-Image 2.1** — texte-vers-image unifié de pointe et édition d'image native par instruction (DiT 7B Single-Stream) :
+
+```bash
+mkdir -p /opt/stable-diffusion.cpp/models/qwen_image && cd /opt/stable-diffusion.cpp/models/qwen_image
+# Diffusion model (7B DiT, Q4_K, 3.9 GB)
+hf download leejet/Qwen-Image-2.1-GGUF qwen_image_2.1-Q4_K.gguf --local-dir .
+# Qwen3-VL-8B text encoder + vision projector (4.7 GB + 1.1 GB)
+hf download Qwen/Qwen3-VL-8B-Instruct-GGUF Qwen3VL-8B-Instruct-Q4_K_M.gguf \
+  mmproj-Qwen3VL-8B-Instruct-F16.gguf --local-dir .
+# Dedicated VAE (~680 MB) — earlier Wan / Qwen VAEs are incompatible!
+# NOTE: the path in this repo is vae/… , with no split_files/ prefix.
+hf download Comfy-Org/Qwen-Image-2.1 vae/qwen_image_2.1_vae_bf16.safetensors --local-dir .
+```
+
+> Mémoire : 3,9 Go (diffusion) + ~4,7 Go (encodeur Qwen3-VL) + 680 Mo (VAE) ≈ **9,3 Go** au total (~10,4 Go avec le projecteur vision pendant l'édition). Tient confortablement dans le pool unifié de 16 Go de la BC-250 avec `--offload-to-cpu --fa`.
+
+**Qwen-Image 2.1 — non censuré (optionnel)** — poids de diffusion non filtrés, quantifiés depuis la même base amont par [`abenzerps`](https://huggingface.co/abenzerps/Qwen-Image-2.1-Uncensored-GGUF) :
+
+```bash
+cd /opt/stable-diffusion.cpp/models/qwen_image
+# Q4_K_M, 4.3 GB — the author's recommended balance
+hf download abenzerps/Qwen-Image-2.1-Uncensored-GGUF qwen-image-2.1-UC-Q4_K_M.gguf --local-dir .
+```
+
+> C'est un **remplacement direct du modèle de diffusion uniquement** : il réutilise exactement le même VAE et le même encodeur de texte que ci-dessus (le dépôt non censuré fournit aussi sa propre copie de VAE et des encodeurs safetensors de 9–17 Go, dont vous n'avez pas besoin ici). Pour en faire le défaut, pointez `SD_QWEN_MODEL` dessus dans `.env` — sinon les poids officiels restent sélectionnés :
+>
+> ```ini
+> SD_QWEN_MODEL="/opt/stable-diffusion.cpp/models/qwen_image/qwen-image-2.1-UC-Q4_K_M.gguf"
+> ```
+>
+> Également disponibles : `UC-Q4_0` 4,2 Go · `UC-Q5_K_M` 5,2 Go · `UC-Q6_K` 5,9 Go · `UC-Q8_0` 7,6 Go. Le dépôt publie un `SHA256SUMS` si vous voulez vérifier le téléchargement.
+
+> **Notes de réglage (issues d'un graphe ComfyUI fonctionnel, avec ce qui ne se transfère *pas*).**
+> Deux éléments de ce graphe sont spécifiques à ComfyUI et ne doivent **pas** être copiés vers sd.cpp :
+>
+> - **`CFG 1.5` pour l'édition.** La [documentation Qwen-Image 2.1](https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/qwen_image_2.1.md) de sd.cpp utilise elle aussi **`--cfg-scale 6.0` pour l'édition** — le nœud `TextEncodeQwenImage21` de ComfyUI alimente le conditionnement visuel différemment. Gardez 6.0 tant que vous n'avez pas mesuré autre chose.
+> - **Invites `Modify <image1>: …`.** `<image1>` est une convention de token ComfyUI que le nœud développe. Avec sd.cpp, la référence entre via `-r` et l'instruction est du texte simple (`-p "change the sign to 'sd.cpp'"`).
+>
+> Ce qui vaut *vraiment* la peine d'être repris :
+>
+> | Astuce | Pourquoi | Comment |
+> |---|---|---|
+> | **Cache de préfixe en 8 bits** | Le cache de préfixe référence/texte coûte ~2 GiB en f16 ; `q8_0` fait ~1,06 GiB et `q4_0` ~0,56 GiB par condition — une vraie marge sur une machine UMA de 16 Go | `SD_QWEN_MODEL_ARGS="qwen_image_2_1_prefix_cache_type=q8_0"` |
+> | **PNG transparents** | Le modèle décide de la transparence à partir de l'invite, et l'alpha est conservé dans `.png`/`.webp` | `This is an RGBA image with transparency. <desc>. The image has alpha channel and the background is transparent.` |
+> | **Être explicite sur ce qu'il faut conserver** | C'est ce que l'invite de cohérence du graphe apporte réellement | `keep the face and identity unchanged, change the background to a Tokyo skyline` |
+>
+> Les étapes, la résolution et le CFG se règlent sans toucher au code : `SD_QWEN_STEPS`, `SD_QWEN_SIZE` (multiple de 32) et `SD_QWEN_CFG_SCALE`. Les augmenter au-delà des valeurs par défaut coûte de la VRAM que cette carte n'a peut-être pas. Un `SD_NEGATIVE_PROMPT` est aussi pris en charge (vide par défaut — les exemples Qwen de sd.cpp l'omettent, tandis que le graphe ComfyUI en fournit un).
+
+**FLUX.2-klein-9B** — recommandé, meilleure qualité visuelle observée lors des tests comparatifs, Apache 2.0 :
+
+```bash
+mkdir -p /opt/stable-diffusion.cpp/models/flux2 && cd /opt/stable-diffusion.cpp/models/flux2
+# Diffusion model (9B, Q4_0, 5.3 GB)
+hf download leejet/FLUX.2-klein-9B-GGUF flux-2-klein-9b-Q4_0.gguf --local-dir .
+# Qwen3-8B text encoder (Q4_K_M, 4.7 GB)
+hf download unsloth/Qwen3-8B-GGUF Qwen3-8B-Q4_K_M.gguf --local-dir .
+# FLUX.2 VAE (321 MB) — different from the FLUX.1 VAE!
+hf download Comfy-Org/vae-text-encorder-for-flux-klein-4b split_files/vae/flux2-vae.safetensors --local-dir .
+mv split_files/vae/flux2-vae.safetensors . && rm -rf split_files
+```
+
+> Mémoire : 5,3 Go de VRAM (diffusion) + 6,2 Go de VRAM (encodeur Qwen3-8B) + 330 Mo (VAE) = ~11,8 Go au total. Utilise 11,8 des 16,5 Go du pool Vulkan.
+
+**FLUX.2-klein-4B** — alternative rapide, Apache 2.0 :
+
+```bash
+cd /opt/stable-diffusion.cpp/models/flux2
+# Diffusion model (4B, Q4_0, 2.3 GB)
+hf download leejet/FLUX.2-klein-4B-GGUF flux-2-klein-4b-Q4_0.gguf --local-dir .
+# Qwen3-4B text encoder (Q4_K_M, 2.4 GB)
+hf download unsloth/Qwen3-4B-GGUF Qwen3-4B-Q4_K_M.gguf --local-dir .
+# Reuses same flux2-vae.safetensors from above
+```
+
+> Mémoire : 2,3 Go de VRAM (diffusion) + 3,6 Go de VRAM (encodeur Qwen3-4B) + 330 Mo (VAE) = ~6 Go au total. 7× plus rapide que le 9B mais qualité inférieure. Bon pour des aperçus rapides.
+
+**FLUX.1-schnell** — ancien défaut, Apache 2.0 :
+
+```bash
+mkdir -p /opt/stable-diffusion.cpp/models/flux && cd /opt/stable-diffusion.cpp/models/flux
+hf download second-state/FLUX.1-schnell-GGUF flux1-schnell-q4_k.gguf ae.safetensors clip_l.safetensors --local-dir .
+hf download city96/t5-v1_1-xxl-encoder-gguf t5-v1_1-xxl-encoder-Q4_K_M.gguf --local-dir .
+```
+
+> Mémoire : 6,5 Go de VRAM (diffusion) + 2,9 Go de RAM (T5-XXL Q4_K_M) = ~10 Go au total.
+
+**Chroma flash Q4_0** — alternative, open source :
+
+> Téléchargement depuis le [dépôt Chroma-GGUF](https://huggingface.co/leejet/Chroma-GGUF/tree/main) — les noms de fichiers exacts peuvent changer entre versions. Réutilise le T5-XXL et le `ae.safetensors` de FLUX.1 déjà présents ci-dessus.
+
+> Mémoire : 5,1 Go de VRAM (diffusion) + 3,2 Go de RAM (T5-XXL) = ~8,4 Go au total.
+
+**SD-Turbo** — repli rapide, qualité inférieure :
+
+```bash
+cd /opt/stable-diffusion.cpp/models
+hf download stabilityai/sd-turbo sd_turbo.safetensors --local-dir .
+```
+
+### 6.2 Performances
+
+*sd.cpp master-504-636d3cb, Vulkan GFX1013 (16,5 GiB), Ollama arrêté.*
+
+> **Important :** les fichiers GGUF FLUX doivent utiliser l'option `--diffusion-model`, pas `-m`. L'option `-m` échoue avec « get sd version from file failed » car les métadonnées GGUF sont vides après la conversion des noms de tenseurs. Les modèles FLUX.2-klein doivent utiliser `--llm` (et non `--t5xxl`) pour l'encodeur Qwen3 — le nommage des tenseurs diffère entre les architectures LLM et T5.
+
+**🏆 FLUX.2-klein-9B Q4_0 — défaut (meilleure qualité visuelle observée lors des tests comparatifs) :**
+
+| Résolution | Étapes | Temps | s/étape | Notes |
+|:----------:|:-----:|:----:|:------:|-------|
+| 512×512 | 4 | **67 s** | 16,8 | Défaut, ~11,8 Go de VRAM au total |
+| 768×768 | 4 | **97 s** | 24,2 | VAE tiling |
+| 1024×1024 | 4 | **147 s** | 36,8 | VAE tiling |
+| 512×512 | 8 | ❌ ÉCHEC | — | OOM avec plus d'étapes |
+
+> FLUX.2-klein-9B utilise un LLM Qwen3-8B comme encodeur de texte — lors de ces tests, il a montré un meilleur suivi d'invite et des détails plus fins que la variante 4B. Utilise 11,8 Go des 16,5 Go du pool Vulkan. Les options `--offload-to-cpu` et `--llm` sont obligatoires.
+
+**FLUX.2-klein-4B Q4_0 — alternative rapide :**
+
+| Résolution | Étapes | Temps | s/étape | Notes |
+|:----------:|:-----:|:----:|:------:|-------|
+| 512×512 | 4 | **37 s** | 9,2 | Aperçu rapide, ~6 Go de VRAM au total |
+| 768×768 | 4 | **52 s** | 13,0 | VAE tiling |
+| 1024×1024 | 4 | **82 s** | 20,5 | VAE tiling |
+| 512×512 | 8 | **42 s** | 5,2 | GPU chaud, plus de qualité |
+| 1024×1024 | 8 | **122 s** | 15,2 | VAE tiling |
+
+> 2× plus rapide que le 9B. Bon pour les aperçus rapides ou la génération par lots. Le 1024² fonctionne de façon fiable à 4 comme à 8 étapes.
+
+**FLUX.1-schnell Q4_K — ancien défaut :**
+
+| Résolution | Étapes | Temps | Notes |
+|:----------:|:-----:|:----:|-------|
+| 512×512 | 4 | **107 s** | ~10 Go de VRAM (6,5 diffusion + 3,4 encodeurs) |
+| 768×768 | 4 | **92 s** | VAE tiling |
+| 1024×1024 | 4 | **148 s** | VAE tiling, bonne qualité |
+
+**FLUX.1-kontext-dev Q4_0 — édition d'image :**
+
+| Résolution | Étapes | Temps | Notes |
+|:----------:|:-----:|:----:|-------|
+| 512×512 | 20 | **132 s** | Utilise `-r` pour l'image de référence, CLIP+T5 |
+| 768×768 | 20 | **282 s** | VAE tiling |
+
+> Kontext est un modèle dédié à l'édition d'image. Il prend une image de référence via `-r` et une instruction textuelle pour produire une version éditée.
+
+**Chroma flash Q4_0 — alternative de qualité (réutilise T5+VAE de FLUX.1) :**
+
+| Résolution | Étapes | Temps | Notes |
+|:----------:|:-----:|:----:|-------|
+| 512×512 | 4 | **67 s** | Encodeur T5-XXL |
+| 512×512 | 8 | **97 s** | Meilleure qualité |
+| 768×768 | 8 | **158 s** | VAE tiling |
+
+**FLUX.1-dev Q4_K_S — haute qualité, lent (city96/FLUX.1-dev-gguf, 6,8 Go) :**
+
+| Résolution | Étapes | Temps | Notes |
+|:----------:|:-----:|:----:|-------|
+| 512×512 | 20 | **167 s** | ~6,6 Go de VRAM |
+| 768×768 | 20 | ❌ ÉCHEC | Le graphe de calcul du modèle de guidage dépasse la VRAM |
+
+**SD3.5-medium Q4_0 :**
+
+| Résolution | Étapes | Temps | Notes |
+|:----------:|:-----:|:----:|-------|
+| 512×512 | 28 | **102 s** | CLIP-L + CLIP-G + T5-XXL |
+| 768×768 | 28 | **192 s** | VAE tiling |
+| 1024×1024 | 28 | **337 s** | VAE tiling |
+
+**SD-Turbo — repli rapide :**
+
+| Résolution | Étapes | Temps | Notes |
+|:----------:|:-----:|:----:|-------|
+| 512×512 | 1 | **22 s** | Minimum viable, ~2 Go de VRAM |
+| 512×512 | 4 | **27 s** | |
+| 768×768 | 4 | **32 s** | Correct pour des aperçus rapides |
+| 1024×1024 | 4 | **62 s** | VAE tiling — testé récemment, fonctionne |
+
+**Comparaison directe (512×512, même invite, seed 42) :**
+
+| Modèle | Temps @512² | Étapes | VRAM | Encodeur |
+|-------|:----------:|:-----:|:----:|:-------:|
+| **SD-Turbo** | **27 s** | 4 | 2 Go | intégré |
+| **FLUX.2-klein-4B** | **37 s** | 4 | 6 Go | Qwen3-4B (`--llm`) |
+| **FLUX.2-klein-9B** | **67 s** | 4 | 11,8 Go | Qwen3-8B (`--llm`) |
+| **Chroma flash** | **67 s** | 4 | 8,4 Go | T5-XXL |
+| **SD3.5-medium** | **102 s** | 28 | 6 Go | CLIP+T5 |
+| **FLUX.1-schnell** | **107 s** | 4 | 10 Go | CLIP+T5 |
+| **FLUX.1-kontext-dev** | **132 s** | 20 | 10 Go | CLIP+T5 (+ image de réf.) |
+| **FLUX.1-dev** | **167 s** | 20 | 10 Go | CLIP+T5 |
+
+> FLUX.2-klein-9B remplace schnell comme défaut préféré : **plus rapide** (67 s contre 107 s @512²) et subjectivement meilleur en suivi d'invite et en détail fin lors des tests comparatifs. klein-4B est le champion de la vitesse (37 s) quand la qualité peut être sacrifiée.
+
+**Résumé : réglages recommandés pour la production**
+
+| Cas d'usage | Modèle | Résolution | Étapes | Temps |
+|----------|-------|:----------:|:-----:|:----:|
+| **Défaut (Signal)** | **FLUX.2-klein-9B** | **512×512** | **4** | **~67 s** |
+| **Haute qualité** | **FLUX.2-klein-9B** | **768×768** | **4** | **~97 s** |
+| Aperçu rapide | FLUX.2-klein-4B | 512×512 | 4 | ~37 s |
+| Affiche/fond d'écran | FLUX.2-klein-4B | 1024×1024 | 8 | ~122 s |
+| Qualité maximale (lent) | Chroma flash | 512×512 | 8 | ~97 s |
+
+```bash
+# FLUX.2-klein-9B — recommended production command:
+/opt/stable-diffusion.cpp/build/bin/sd-cli \
+  --diffusion-model models/flux2/flux-2-klein-9b-Q4_0.gguf \
+  --vae models/flux2/flux2-vae.safetensors \
+  --llm models/flux2/qwen3-8b-Q4_K_M.gguf \
+  -p "your prompt here" \
+  --cfg-scale 1.0 --steps 4 -H 512 -W 512 \
+  --offload-to-cpu --diffusion-fa -v \
+  -o output.png
+```
+
+### 6.2.1 Feuille de route de mise à niveau — au-delà de la pile actuelle
+
+sd.cpp (master-504+) prend en charge davantage de modèles. La BC-250 dispose d'environ 16,5 Go avec Ollama arrêté (après la migration GTT). Tous les modèles utilisent `--offload-to-cpu` (UMA — aucune pénalité PCIe).
+
+**Génération d'images — modèles testés :**
+
+| Modèle | Paramètres | Taille GGUF | RAM totale¹ | Étapes | Qualité | État |
+|-------|:------:|:---------:|:----------:|:-----:|:-------:|--------|
+| **Qwen-Image 2.1 Q4_K** | **7B** | **4,2 Go** | **~10,5 Go** | **20** | **★★★★★** | **✅ Génération SOTA & édition native, tient sur BC-250** |
+| **FLUX.2-klein-9B Q4_0** | **9B** | **5,3 Go** | **~11,8 Go** | **4** | **★★★★** | **✅ Défaut actuel, 67 s @512²** |
+| FLUX.2-klein-4B Q4_0 | 4B | 2,3 Go | ~6 Go | 4 | ★★★ | ✅ Alternative rapide, 37 s @512² |
+| FLUX.1-schnell Q4_K | 12B | 6,5 Go | ~10 Go | 4 | ★★ | ✅ Ancien défaut, 107 s @512² |
+| Chroma flash Q4_0 | 12B | 5,1 Go | ~8,4 Go | 4–8 | ★★★ | ✅ Testé — 67 s @512², bonne qualité |
+| FLUX.1-dev Q4_K_S | 12B | 6,8 Go | ~10 Go | 20 | ★★★★ | ✅ Testé — 167 s @512², ❌768²+ |
+| SD-Turbo | 1,1B | ~2 Go | ~2,5 Go | 1–4 | ★ | ✅ Aperçu rapide, 22 s @512² |
+| SD3.5-medium Q4_0 | 2,5B | 1,7 Go | ~6 Go | 28 | ★★★ | ✅ Testé — 102 s @512², monte à 1024² (337 s) |
+
+> ¹ La RAM totale inclut le modèle de diffusion + le(s) encodeur(s) de texte + le VAE.
+>
+> ³ Piège du VAE BF16 — voir la section SD3.5 ci-dessous.
+
+**Génération de vidéo — modèles testés :**
+
+| Modèle | Paramètres | Taille GGUF | RAM totale¹ | Images | Temps | État |
+|-------|:------:|:---------:|:----------:|:------:|:----:|--------|
+| **WAN 2.1 T2V 1.3B Q4_0** | **1,3B** | **826 Mo** | **~5 Go** | **17 @480×320** | **~38 min** | **✅ Fonctionne sur BC-250** |
+
+> WAN exige l'encodeur de texte umt5-xxl (3,5 Go Q4_K_M) + le VAE WAN (243 Mo). Produit de l'AVI brut (MJPEG). Pas de cœurs matriciels = lent mais fonctionnel.
+
+**Génération de vidéo — testée (OOM) :**
+
+| Modèle | Paramètres | Taille GGUF | RAM totale¹ | Notes |
+|-------|:------:|:---------:|:----------:|-------|
+| WAN 2.2 TI2V 5B Q4_0 | 5B | 2,9 Go | **~9 Go** | **❌ Plantage OOM en Q4_0.** Modèle (2,9 G) + VAE (1,4 G) + T5 (4,7 G) = 9 Go — dépasse le budget UMA pendant le débruitage vidéo. Peut fonctionner avec un modèle Q2_K + T5 Q2_K (~6 Go) mais non testé. |
+
+**Édition d'image — Qwen-Image 2.1 & FLUX.1-Kontext :**
+
+| Modèle | Paramètres | Taille GGUF | RAM totale¹ | État |
+|-------|:------:|:---------:|:----------:|--------|
+| **Qwen-Image 2.1 Q4_K** | **7B** | **4,2 Go** | **~11,3 Go** | **✅ Édition native par instruction via `-r` & `--llm_vision` (512²+)** |
+| FLUX.1-Kontext-dev Q4_0 | 12B | 6,8 Go | ~10 Go | ✅ Testé — 132 s @512² (20 étapes), 282 s @768². Utilise `-r`, réutilise T5/CLIP/VAE de FLUX.1 |
+
+> **Édition avec Qwen-Image 2.1 :**
+> ```bash
+> sd-cli --diffusion-model models/qwen_image/qwen_image_2.1-Q4_K.gguf \
+>   --vae models/qwen_image/qwen_image_2.1_vae_bf16.safetensors \
+>   --llm models/qwen_image/Qwen3VL-8B-Instruct-Q4_K_M.gguf \
+>   --llm_vision models/qwen_image/mmproj-Qwen3VL-8B-Instruct-F16.gguf \
+>   -r input.png -p "change background to a futuristic Tokyo skyline" \
+>   --cfg-scale 6.0 --sampling-method euler --offload-to-cpu --fa \
+>   --steps 20 -W 512 -H 512 -o edited.png
+> ```
+>
+> **Édition avec Kontext :**
+> ```bash
+> # Edit an existing image with Kontext:
+> sd-cli --diffusion-model models/flux/flux1-kontext-dev-Q4_0.gguf \
+>   --vae models/flux/ae.safetensors --clip_l models/flux/clip_l.safetensors \
+>   --t5xxl models/flux/t5-v1_1-xxl-encoder-Q4_K_M.gguf --clip-on-cpu \
+>   -r input.png -p "change the sky to sunset" --cfg-scale 3.5 --steps 28 \
+>   --sampling-method euler --offload-to-cpu --diffusion-fa -o output.png
+> ```
+
+**Démo Kontext — « transformer Sonic en Shadow the Hedgehog » :**
+
+| Entrée (1200×1600 → redimensionnée en 512×512) | Sortie (512×512, 647 s) | Sortie + ESRGAN 4× (2048×2048, +25 s) |
+|:---:|:---:|:---:|
+| ![Kontext input](images/kontext/kontext-input.jpg) | ![Kontext output](images/kontext/kontext-output.png) | ![Kontext 4×](images/kontext/kontext-output-4x.png) |
+
+> La version agrandie 4× (à droite) est générée automatiquement par le pipeline d'auto-upscale ESRGAN — chaque image générée/éditée est accompagnée d'une version 2048×2048 envoyée avec l'originale 512×512. Surcoût total : ~25 s avec une tuile de 192. Voir les benchmarks ESRGAN ci-dessous.
+
+#### Détails du benchmark SD3.5-medium
+
+**Décomposition des temps (512×512, 28 étapes, seed 42) :**
+
+| Phase | Temps | Notes |
+|-------|:----:|-------|
+| Encodage CLIP + T5 | ~4 s | clip_l + clip_g + t5-v1_1-xxl Q4_K_M |
+| Échantillonnage de diffusion | ~95 s | 28 étapes × ~3,4 s/it (mmdit 2,1 Go sur Vulkan) |
+| Décodage VAE | ~3 s | VAE converti en F16 (94,6 Mo) |
+| **Total** | **102 s** | |
+
+**Mise à l'échelle de la résolution :**
+
+| Résolution | Étapes | Temps | s/étape |
+|:----------:|:-----:|:----:|:------:|
+| 512×512 | 28 | **102 s** | 3,6 |
+| 768×768 | 28 | **192 s** | 6,9 |
+| 1024×1024 | 28 | **337 s** | 12,0 |
+
+**Pile de modèles sur disque :**
+
+| Composant | Fichier | Taille |
+|-----------|------|:----:|
+| Diffusion | sd3.5_medium-q4_0.gguf | 1,7 Go |
+| CLIP-L | clip_l.safetensors (partagé avec FLUX) | 246 Mo |
+| CLIP-G | clip_g.safetensors | 1,3 Go |
+| T5-XXL | t5-v1_1-xxl-encoder-Q4_K_M.gguf (partagé avec FLUX) | 2,9 Go |
+| VAE | sd3_vae_f16.safetensors (converti depuis BF16) | 160 Mo |
+| **Total sur disque** | | **~6,3 Go** |
+
+```bash
+# SD3.5-medium generation command:
+sd-cli --diffusion-model models/sd3/sd3.5_medium-q4_0.gguf \
+  --vae models/sd3/sd3_vae_f16.safetensors \
+  --clip_l models/flux/clip_l.safetensors \
+  --clip_g models/sd3/clip_g.safetensors \
+  --t5xxl models/flux/t5-v1_1-xxl-encoder-Q4_K_M.gguf \
+  -p "prompt" --cfg-scale 4.5 --sampling-method euler --steps 28 \
+  -W 512 -H 512 --diffusion-fa --offload-to-cpu -o output.png
+```
+
+> **⚠ Piège du VAE BF16 :** le VAE SD3 amont (`diffusion_pytorch_model.safetensors`) utilise des tenseurs BF16. Dans cette installation (RADV Mesa 25.3.4), Vulkan sur GFX1013 ne gérait pas les tenseurs BF16 — la sortie était un rectangle bleu/jaune uni. Correctif : convertir en F16 avec `python3 convert_vae_bf16_to_f16.py input.safetensors output.safetensors` (script dans `/tmp/`).
+
+#### Détails du benchmark WAN 2.1 T2V 1.3B
+
+**Décomposition des temps (480×320, 17 images, 50 étapes, seed 42) :**
+
+| Phase | Temps | Notes |
+|-------|:----:|-------|
+| Encodage umt5-xxl | ~4 s | Encodeur de texte 3,5 Go Q4_K_M |
+| Échantillonnage de diffusion | ~35 min | 17 images × 50 étapes. Pas de cœurs matriciels → Vulkan purement scalaire |
+| Décodage VAE | ~30 s | VAE WAN (243 Mo), décode les 17 images |
+| **Total** | **~38 min** | |
+
+**Pile de modèles sur disque :**
+
+| Composant | Fichier | Taille |
+|-----------|------|:----:|
+| Diffusion | Wan2.1-T2V-1.3B-Q4_0.gguf | 826 Mo |
+| Encodeur de texte | umt5-xxl-encoder-Q4_K_M.gguf | 3,5 Go |
+| VAE | wan_2.1_vae.safetensors | 243 Mo |
+| **Total sur disque** | | **~4,5 Go** |
+
+```bash
+# WAN 2.1 text-to-video generation:
+sd-cli -M vid_gen \
+  --diffusion-model models/wan/Wan2.1-T2V-1.3B-Q4_0.gguf \
+  --vae models/wan/wan_2.1_vae.safetensors \
+  --t5xxl models/wan/umt5-xxl-encoder-Q4_K_M.gguf \
+  -p "A cat walking across a sunny garden" \
+  --cfg-scale 6.0 --sampling-method euler \
+  -W 480 -H 320 --diffusion-fa --offload-to-cpu \
+  --video-frames 17 --flow-shift 3.0 -o output.mp4
+```
+
+> **Format de sortie :** sd.cpp produit de l'AVI brut (MJPEG) quelle que soit l'extension de `-o`. Le clip de 17 images se lit à 16 ips (~1 seconde). La qualité est reconnaissable mais bruitée — attendu en Q4_0 avec un calcul Vulkan purement scalaire.
+>
+> **Pourquoi si lent ?** Chaque image vidéo est une passe de diffusion complète à travers le modèle 1,3B. Avec 17 images × 50 étapes × sans cœurs matriciels, chaque multiplication est scalaire. Un GPU doté d'unités tensor/matrix (RDNA3+, Turing+) serait probablement bien plus rapide.
+
+**Démo WAN 2.1 — « A cat walking across a sunny garden » :**
+
+<p align="center">
+  <img src="images/wan-test.gif" alt="WAN 2.1 T2V — cat in garden" width="480">
+</p>
+
+> 17 images @480×320, 50 étapes, quantification Q4_0, ordonnanceur EUR, cfg-scale 6.0. Généré en **~38 minutes** sur Vulkan scalaire GFX1013 — sans cœurs matriciels/tensor. Bruité mais reconnaissable — généré par un modèle de 1,3 milliard de paramètres sur une BC-250 d'occasion.
+
+#### Benchmarks d'upscale ESRGAN 4×
+
+Toutes les images générées sont automatiquement agrandies avec RealESRGAN_x4plus (modèle de 64 Mo, échelle 4×). Cela s'exécute immédiatement après la génération, tandis qu'Ollama est encore arrêté — sans contention supplémentaire de mémoire GPU.
+
+**Benchmark de taille de tuile ESRGAN (entrée 512² → sortie 2048²) :**
+
+| Taille de tuile | Temps | Sortie | Notes |
+|:---------:|:----:|:------:|-------|
+| 128 (défaut) | **22 s** | 2048×2048 | Le plus rapide |
+| **192 (production)** | **22 s** | 2048×2048 | **Meilleur rapport qualité/vitesse observé** |
+| 256 | **22 s** | 2048×2048 | Aucune différence visible à cette taille d'entrée |
+| 128 ×2 passes (16× !) | **4 min 50 s** | **8192×8192, 67 Mo** | 512²→8192² en moins de 5 min |
+
+> La production utilise la tuile 192 : des tuiles plus grandes signifient moins de frontières de couture → un upscale plus propre. Le mode 16× (deux passes ESRGAN) produit des **images de 67 mégapixels à partir d'une entrée 512²** — disponible à la demande via `EXEC(upscale ...)` mais pas automatique (trop volumineux pour Signal).
+
+![ESRGAN upscale benchmark](images/charts/esrgan-upscale-bench.png)
+
+> **Note sur le graphique :** le graphique ESRGAN ci-dessus provient d'une campagne de mesures antérieure. Les temps actuels par taille de tuile figurent dans le tableau ci-dessus ; les temps par tuile du graphique sont périmés.
+
+#### Chronologie du pipeline image/vidéo
+
+> **Note sur les graphiques :** les trois graphiques ci-dessous ont été générés avec sd.cpp master-525. La production a été ramenée à master-504 à cause d'une régression de nommage des tenseurs de FLUX.2-klein (voir §12). Les tableaux du §6.2 et de B9 reflètent les temps de master-504 et font foi ; les graphiques sont conservés à titre de comparaison relative uniquement.
+
+Chronologie de bout en bout (sd.cpp master-525, pas la production actuelle) :
+
+![SD pipeline timing](images/charts/sd-pipeline-timing.png)
+
+**Décomposition des phases** — où passe le temps dans chaque pipeline :
+
+![SD pipeline breakdown](images/charts/sd-pipeline-breakdown.png)
+
+**Mise à l'échelle de la résolution FLUX.1-schnell** — temps vs nombre de pixels (FLUX.1-schnell uniquement ; n'inclut pas FLUX.2-klein, le défaut de production actuel) :
+
+![FLUX resolution scaling](images/charts/flux-resolution-scaling.png)
+
+---
+
+# `PARTIE III` — Supervision & renseignement
+
+## 7. Écosystème Netscan
+
+Un système de recherche, de supervision et de collecte de données avec **330 tâches autonomes** tournant sur un ordinateur monocarte contraint par le GPU. `generate-html.py` rend tout ce que les tâches collectent sous forme de pages statiques dans `/opt/netscan/web/` — 29 pages principales + 101 pages de détail par hôte. Rien dans cette installation ne les *sert* : aucun serveur web n'est installé, donc elles s'ouvrent directement ou sont confiées au serveur de fichiers statiques que vous pointez sur ce répertoire.
+
+### 7.1 Architecture — queue-runner v7 (historique)
+
+La BC-250 dispose de 16 Go de GTT partagés avec le CPU — **une seule tâche LLM peut tourner à la fois**. `queue-runner.py` (service systemd) orchestre les 330 tâches dans une boucle continue. Ce schéma est la boucle v7 ; en **v10**, le chat a quitté l'ordonnanceur pour son propre thread et le transport est passé de Signal à Discord → voir §5.3.
+
+```
+queue-runner v7 -- Continuous Loop + Signal Chat
+
+Cycle N:
+  330 jobs sequential, ordered by category:
+  scrape -> infra -> lore -> academic -> repo -> company -> career
+         -> think -> csi -> meta -> market -> report
+  HA observations interleaved every 50 jobs
+  Signal inbox checked between EVERY job
+  Chat processed with LLM (EXEC tool use + image gen)
+  Crash recovery: resumes from last completed job
+
+Cycle N+1:
+  Immediately starts -- no pause, no idle windows
+  No nightly/daytime distinction
+```
+
+**Décisions de conception clés (v5 → v7) :**
+
+| v5 (ère OpenClaw) | v7 |
+|--------------------|--------------|
+| Lot nocturne + remplissage diurne | Boucle continue, sans distinction |
+| 354 tâches (doublons compris) | 330 tâches (dédoublonnées, étendues) |
+| Tâches LLM routées via `openclaw cron run` | Toutes les tâches s'exécutent en sous-processus directs |
+| Signal via la passerelle OpenClaw (~700 Mo) | signal-cli autonome (~100 Mo) |
+| Chat uniquement quand la passerelle est disponible | Chat entre chaque tâche |
+| Pipeline SD asynchrone (scripts worker, délai de 45 s) | SD synchrone (arrêter Ollama → générer → redémarrer) |
+| Détection d'inactivité GPU pour préempter au profit du chat | Aucune préemption nécessaire — le chat est intercalé |
+
+**Toutes les tâches s'exécutent en sous-processus directs** — `subprocess.Popen` pour les scripts Python/bash, sans routage par agent LLM. Lors des tests, c'était environ 3 à 10× plus rapide que l'ancien chemin `openclaw cron run`, ce qui a totalement éliminé la dépendance à la passerelle.
+
+### 7.1.1 Ordre de la file
+
+La file privilégie la **diversité des données** — tous les onglets du tableau de bord reçoivent des données fraîches même si le cycle est interrompu. Voir §7.3 pour la répartition complète des catégories avec les temps GPU. Les observations HA sont intercalées toutes les 50 tâches, et le chat Signal est vérifié entre chaque tâche.
+
+### 7.1.2 Détection d'inactivité du GPU
+
+La détection d'inactivité du GPU sert au mode historique `--daytime` et aux contrôles de santé d'Ollama :
+
+```python
+# Three-tier detection:
+# 1. Ollama /api/ps → no models loaded → appears idle
+# 2. sysfs pp_dpm_sclk → clock < 1200 MHz → model loaded but not computing
+# 3. Ollama expires_at → model about to unload → idle for 3+ min
+```
+
+En mode boucle continue (par défaut), la détection GPU ne sert qu'aux contrôles de santé préalables — pas à céder la place au chat utilisateur, puisque le chat est intercalé entre les tâches.
+
+### 7.2 Scripts
+
+**Tâches GPU** (queue-runner — séquentielles, une à la fois) :
+
+| Script | Objectif | Tâches |
+|--------|---------|:----:|
+| `career-scan.py` | Scanner de carrière en deux phases (§8) | 1 |
+| `career-think.py` | Analyse approfondie de carrière par entreprise | 65 |
+| `salary-tracker.py` | Renseignements salariaux — NoFluffJobs, extraction de career-scan | 1 |
+| `company-intel.py` | Renseignements approfondis sur les entreprises — GoWork, actualités DDG, licenciements (43 entités) | 1 |
+| `company-think-*` | Analyses ciblées d'entreprises | 106 |
+| `patent-watch.py` | Veille brevets des capteurs IR/RGB — Google Patents, EPO OPS, DuckDuckGo | 1 |
+| `event-scout.py` | Suivi meetups/conférences — Pologne, Europe | 1 |
+| `leak-monitor.py` | CTI : 11 sources OSINT — HIBP, Hudson Rock, dorks GitHub, dark web Ahmia, CISA KEV, rançongiciels, Telegram | 1 |
+| `idle-think.sh` | Cerveau de recherche — 8 types de tâches → notes JSON | 34 |
+| `ha-journal.py` | Analyse Home Assistant (climat, capteurs, anomalies) | 2 |
+| `ha-correlate.py` | Corrélation croisée des capteurs HA | 2 |
+| `city-watch.py` | Suivi local des chantiers SkyscraperCity | 1 |
+| `csi-sensor-watch.py` | Veille brevets/actualités des capteurs de caméra CSI | 1 |
+| `csi-think.py` | Analyse du domaine des caméras CSI (pilotes, ISP, GMSL) | 6 |
+| `lore-digest.sh` | Résumés des listes de diffusion du noyau (8 flux) | 8 |
+| `repo-watch.sh` | Dépôts amont (GStreamer, libcamera, v4l-utils, FFmpeg, LinuxTV) | 8 |
+| `repo-think.py` | Analyse LLM des changements de dépôts | 26 |
+| `market-think.py` | Analyse des secteurs de marché + synthèse | 19 |
+| `life-think.py` | Conseiller de vie inter-domaines | 2 |
+| `system-think.py` | Renseignement système GPU/sécurité/santé | 3 |
+| `radio-scan.py` | Suivi des forums de radioamateurs | 1 |
+| `career-digest.py` | Résumé hebdomadaire de carrière → Signal (dimanche) | 1 |
+| `daily-summary.py` | Résumé de fin de cycle → tableau de bord + Signal | 2 |
+| `academic-watch.py` | Veille des publications académiques (4 sujets × 3 types) | 12 |
+| `book-watch.py` | Suivi de livres/publications (11 sujets) | 11 |
+| `news-watch.py` | Agrégation d'actualités tech + RSS | 2 |
+| `weather-watch.py` | Prévisions météo + corrélation avec les capteurs HA | 2 |
+| `car-tracker.py` | Traceur GPS de voiture (API SinoTrack) | 1 |
+| `frost-guard.py` | Alerte de risque de gel | 1 |
+
+**Tâches CPU** (crontab système — indépendantes de queue-runner) :
+
+| Script | Fréquence | Objectif |
+|--------|-----------|---------|
+| `gpu-monitor.sh` + `.py` | 1 min | Échantillonnage de l'utilisation GPU (3 états) |
+| `presence.sh` | 5 min | Suivi de présence du téléphone |
+| `syslog.sh` | 5 min | Journalisation de la santé système |
+| `watchdog.py` | 30 min (live), 06:00 (complet) | Sécurité réseau — ARP, DNS, TLS, notation des vulnérabilités |
+| `scan.sh` + `enumerate.sh` | 04:00 | Scan réseau + énumération (nmap) |
+| `vulnscan.sh` | Hebdomadaire (dim.) | Scan de vulnérabilités |
+| `repo-watch.sh` | 08:00, 14:00, 18:00 | Collecte de données des dépôts amont |
+| `report.sh` | 08:30 | Reconstruction du rapport matinal |
+| `generate-html.py` | Après chaque tâche queue-runner | Générateur HTML du tableau de bord (6900+ lignes) |
+| `gpu-monitor.py chart` | 22:55 | Graphique quotidien d'utilisation GPU |
+
+### 7.3 Ordonnancement des tâches — queue-runner v7
+
+**Catégories de tâches** (auto-classées par motif de nom) :
+
+| Catégorie | Tâches | Temps GPU typique | Exemples |
+|----------|:----:|:----------------:|---------|
+| `scrape` | 29 | 0,1 h | career-scan, salary, patents, book-watch, repo-scan (sans LLM) |
+| `infra` | 6 | 0,6 h | leak-monitor, netscan, watchdog, frost-guard, radio-scan |
+| `lore` | 8 | 0,5 h | lore-digest par flux de liste de diffusion |
+| `academic` | 12 | — | academic-watch par sujet × type |
+| `repo` | 27 | 0,3 h | Analyse LLM des changements de dépôts + résumé hebdomadaire |
+| `company` | 107 | 0,9 h | company-intel + analyses concurrentielles/financières/stratégiques |
+| `career` | 66 | 1,9 h | career-think par entreprise + résumé hebdomadaire |
+| `think` | 34 | 2,0 h | recherche, tendances, crawl, crossfeed |
+| `csi` | 6 | 0,3 h | Analyse du domaine des caméras CSI |
+| `meta` | 5 | — | life-think, system-think |
+| `market` | 19 | 0,9 h | market-think par actif + synthèse |
+| `ha` | 4 | 1,0 h | ha-correlate, ha-journal (intercalés) |
+| `report` | 4 | — | daily-summary, analyse actualités + météo |
+| `weekly` | 3 | — | vulnscan, csi-sensor-discover/improve |
+| **Total** | **330** | **~9 h** | |
+
+**Flux de données :**
+
+```
+jobs.json (330 jobs)
+  |
+  v
+queue-runner.py
+  |
+  |-- All jobs -> subprocess.Popen -> python3/bash /opt/netscan/...
+  |                                         |
+  |       JSON results <--------------------+
+  |         |
+  |         |-- /opt/netscan/data/{category}/*.json
+  |         |
+  |         +-- generate-html.py -> /opt/netscan/web/*.html -> nginx :8888
+  |
+  |-- Signal chat (between every job)
+  |     via JSON-RPC http://127.0.0.1:8080/api/v1/rpc
+  |
+  +-- Signal alerts (career matches, leaks, events, daily summary)
+```
+
+### 7.4 Flux et emplacements des données
+
+Tous les chemins sont relatifs à `/opt/netscan/` :
+
+| Données | Chemin | Source |
+|------|------|--------|
+| Notes de recherche | `data/think/note-*.json` + `notes-index.json` | idle-think.sh |
+| Scans de carrière | `data/career/scan-*.json` + `latest-scan.json` | career-scan.py |
+| Analyse de carrière | `data/career/think-*.json` | career-think.py |
+| Salaires | `data/salary/salary-*.json` (historique de 180 jours) | salary-tracker.py |
+| Renseignements entreprises | `data/intel/intel-*.json` + `company-intel-deep.json` | company-intel.py |
+| Brevets | `data/patents/patents-*.json` + `patent-db.json` | patent-watch.py |
+| Événements | `data/events/events-*.json` + `event-db.json` | event-scout.py |
+| Fuites / CTI | `data/leaks/leak-intel.json` | leak-monitor.py |
+| Veille locale | `data/city/city-watch-*.json` | city-watch.py |
+| Capteurs CSI | `data/csi-sensors/csi-sensor-*.json` | csi-sensor-watch.py |
+| Corrélations HA | `data/correlate/correlate-*.json` | ha-correlate.py |
+| Journal HA | `data/ha-journal-*.json` | ha-journal.py |
+| Listes de diffusion | `data/{lkml,soc,jetson,libcamera,dri,usb,riscv,dt}/` | lore-digest.sh |
+| Dépôts | `data/repos/` | repo-watch.sh, repo-think.py |
+| Marché | `data/market/` | market-think.py |
+| Académique | `data/academic/` | academic-watch (LLM) |
+| Charge GPU | `data/gpu-load.tsv` | gpu-monitor.sh |
+| Santé système | `data/syslog/health-*.tsv` (rétention 30 jours) | syslog.sh |
+| Hôtes réseau | `data/hosts-db.json` | scan.sh |
+| Présence | `data/presence-state.json` | presence.sh |
+| Radio | `data/radio/` | radio-scan.py |
+| État de la file | `data/queue-runner-state.json` | queue-runner.py |
+
+### 7.5 Tableau de bord — 29 pages principales + 101 pages de détail par hôte
+
+Généré par `generate-html.py` (6900+ lignes) sous forme de HTML statique dans `/opt/netscan/web/`. Cette installation n'installe aucun serveur web, donc rien n'écoute sur un port : ouvrez les fichiers directement, ou servez le répertoire avec n'importe quel serveur de fichiers statiques.
+
+| Page | Contenu | Source de données |
+|------|---------|-------------|
+| `index.html` | Vue d'ensemble — hôtes, présence, dernières notes, état | agrégée |
+| `home.html` | Home Assistant — climat, énergie, anomalies | ha-journal, ha-correlate |
+| `career.html` | Intelligence de carrière — correspondances, tendances | career-scan, career-think |
+| `market.html` | Analyse de marché — secteurs, matières premières, crypto | market-think |
+| `advisor.html` | Conseiller de vie — synthèse inter-domaines | life-think |
+| `notes.html` | Cerveau de recherche — toutes les notes de réflexion | idle-think |
+| `leaks.html` | CTI / veille de fuites | leak-monitor |
+| `issues.html` | Suivi des tickets amont | repo-think |
+| `events.html` | Calendrier d'événements — Pologne, Europe | event-scout |
+| `lkml.html` | Résumé de la liste Linux Media | lore-digest (linux-media) |
+| `soc.html` | Liste de diffusion SoC bringup | lore-digest (soc-bringup) |
+| `jetson.html` | Liste Jetson/Tegra | lore-digest (jetson-tegra) |
+| `libcamera.html` | Liste libcamera | lore-digest (libcamera) |
+| `dri.html` | Liste DRI-devel | lore-digest (dri-devel) |
+| `usb.html` | Liste Linux USB | lore-digest (linux-usb) |
+| `riscv.html` | Liste Linux RISC-V | lore-digest (linux-riscv) |
+| `dt.html` | Liste Devicetree | lore-digest (devicetree) |
+| `academic.html` | Publications académiques | academic-watch |
+| `hosts.html` | Inventaire des appareils réseau | scan.sh |
+| `security.html` | Notation de sécurité des hôtes | vulnscan.sh |
+| `presence.html` | Chronologie de détection du téléphone | presence.sh |
+| `load.html` | Carte thermique d'utilisation GPU + planning | gpu-monitor |
+| `radio.html` | Activité des radioamateurs | radio-scan.py |
+| `car.html` | Traceur de voiture | car-tracker |
+| `weather.html` | Prévisions météo + corrélation avec les capteurs HA | weather-watch.py |
+| `news.html` | Agrégation d'actualités tech + RSS | news-watch.py |
+| `health.html` | Évaluation de la santé système (services, fraîcheur des données, qualité LLM) | bc250-extended-health.py |
+| `history.html` | Journal des changements | — |
+| `log.html` | Journaux bruts de scan | — |
+| `host/*.html` | Pages de détail par hôte (101 hôtes) | scan.sh, enumerate.sh |
+
+> **Les flux de listes de diffusion** sont configurés dans `digest-feeds.json` — 8 flux de `lore.kernel.org`, chacun avec des mots-clés de notation de pertinence.
+
+### 7.6 Supervision GPU — 3 états
+
+Échantillonnage par minute via `pp_dpm_sclk` :
+
+| État | Fréquence | Temp. | Signification |
+|-------|:-----:|:----:|---------|
+| `generating` | 2000 MHz | ~77 °C | Inférence LLM active |
+| `loaded` | 1000 MHz | ~56 °C | Modèle en VRAM, inactif |
+| `idle` | 1000 MHz | < 50 °C | Aucun modèle chargé |
+
+### 7.7 Fichiers de configuration et d'état
+
+| Fichier | Objectif |
+|------|---------|
+| `profile.json` | Intérêts publics — dépôts suivis, mots-clés, technologies |
+| `profile-private.json` | Contexte de carrière — entreprises cibles, attentes salariales *(ignoré par git)* |
+| `watchlist.json` | Suivi d'intérêts auto-évolutif |
+| `digest-feeds.json` | URL des flux de listes de diffusion (8 flux de lore.kernel.org) |
+| `repo-feeds.json` | Points de terminaison API des dépôts |
+| `sensor-watchlist.json` | Liste de suivi des capteurs de caméra CSI |
+| `queue-runner-state.json` | Nombre de cycles, index de reprise *(dans data/)* |
+| `/opt/netscan/data/jobs.json` | Les 330 définitions de tâches |
+
+### 7.8 Résilience
+
+| Mécanisme | Détails |
+|-----------|---------|
+| **Watchdog systemd** | `WatchdogSec=14400` (4 h) — queue-runner envoie un ping toutes les 30 s pendant l'exécution des tâches |
+| **Reprise après plantage** | Le fichier d'état enregistre la progression du lot ; au redémarrage, reprise à la dernière tâche terminée |
+| **Passage de minuit** | L'index de reprise est valable pour la date du jour et celle de la veille (le lot démarre à 23:00 le jour N et peut planter après minuit le jour N+1) |
+| **Écritures d'état atomiques** | Écriture dans un fichier `.tmp`, `fsync()`, puis `rename()` — survit à SIGABRT ou à une coupure de courant |
+| **Contrôles de santé Ollama** | Vérification préalable avant chaque tâche ; attente avec backoff exponentiel s'il est en mauvaise santé |
+| **Réseau coupé** | Détecte la perte de réseau, attend avec un backoff pouvant aller jusqu'à 10 min |
+| **Protection contre les blocages GPU** | Si le GPU est occupé plus de 60 min en continu, interrompt et passe à la suite |
+| **Protection OOM** | `OOMScoreAdjust=-1000` pour Ollama, swap NVMe de 16 Go, zram limité ou désactivé |
+| **Livraison Signal** | Option `--best-effort-deliver` — un échec de livraison ne marque pas la tâche comme échouée |
+
+### 7.9 Recherche et musique — SearXNG + `music-discover.py`
+
+Deux composants arrivés ensemble, parce que la tâche musicale avait besoin d'un backend de recherche
+qui ne se fait pas limiter.
+
+**SearXNG (optionnel ; `install.sh` l'installe)**
+
+`ddgr` scrape DuckDuckGo directement, et ce réseau lui répond HTTP 202 : cela
+transformait chaque exécution musicale en « aucun résultat » et chaque exécution de recherche en « No results
+found ». SearXNG est un front-end de métarecherche dans un conteneur podman — un seul service local
+interroge plusieurs moteurs et renvoie du JSON propre, si bien qu'un moteur qui boude reste
+surmontable. Mesuré ici : la requête de la tâche renvoie 20 résultats depuis google cse tandis que
+brave signale « Suspended: too many requests » et duckduckgo répond par un CAPTCHA.
+
+| | |
+|---|---|
+| Installation | `install.sh install` (étape 12, il demande ; `--no-searxng` l'ignore) |
+| Gestion | `install.sh searxng check\|up\|down\|status\|test\|logs\|boot` |
+| Point de terminaison | `http://127.0.0.1:8890/search?q=...&format=json` — localhost uniquement, vérifié avec netstat |
+| Coût | image de 271 Mo, ~160 Mo de RSS, ~1 % de CPU, aucun chemin de code GPU |
+| Repli | les tâches se rabattent sur ddgr quand il ne répond pas |
+
+Deux choses découvertes uniquement en l'installant : le pont par défaut de podman a besoin d'`iptables` pour
+programmer la redirection de ports et cette machine n'en a pas (`netavark: iptables: No such file or
+directory`), donc le conteneur tourne avec `--network=host` ; et l'image officielle laisse
+son environnement primer sur `settings.yml`, donc `SEARXNG_PORT` et `GRANIAN_HOST` sont ce qui
+la gardent hors du port de llama-swap et hors du LAN.
+
+**`music-discover.py` (morceaux house hebdomadaires)**
+
+Sélectionne des morceaux sûrs à monétiser et écrit un rapport Discord avec une commande
+`yt-dlp` prête à l'emploi. Trois sources, et la différence entre elles est tout l'intérêt :
+
+| Source | Catalogue | Licence |
+|---|---|---|
+| Jamendo (`JAMENDO_CLIENT_ID`) | son propre catalogue Creative Commons | **vérifiée**, par morceau |
+| SearXNG | SoundCloud — la communauté de musique CC | **déduite** de l'extrait |
+| ddgr | DuckDuckGo | déduite, et il limite le débit |
+
+Jamendo est un catalogue différent, pas les mêmes chansons avec une meilleure paperasse, ce qui
+explique pourquoi `--source both` fusionne et étiquette chaque morceau au lieu de choisir. Quand *chaque*
+candidat porte une licence vérifiée, le modèle n'est pas appelé du tout : 40 morceaux, avec
+étiquettes et avertissements Content-ID, en une seconde, sans GPU. Raison mesurée : avec 40
+candidats vérifiés et 40 de SoundCloud dans une même liste, le modèle a renvoyé huit morceaux SoundCloud
+et ignoré tous les morceaux vérifiés — il lisait les titres qui disent littéralement
+« no copyright ».
+
+Seuls CC-BY, CC-BY-SA, CC0 et la marque du domaine public passent. NonCommercial est exclu
+parce qu'une chaîne diffusant de la publicité est commerciale, et NoDerivatives est exclu parce qu'un mix
+est une œuvre dérivée ; ces deux-là sont filtrés au niveau de l'API *et* revérifiés localement.
+`content_id_free` est signalé plutôt que filtré, afin qu'un morceau susceptible de déclencher
+Content ID soit visible avant tout téléversement.
+
+| Options | |
+|---|---|
+| `--source auto\|both\|jamendo\|searxng\|ddgr` | où chercher |
+| `--mix coherent\|wide` | un seul sous-genre, ou n'importe quel sous-genre house |
+| `--pages`, `--time-range` | quelle profondeur, et quelle fraîcheur (voir ci-dessous) |
+| `--curate` | laisser le modèle choisir un sous-ensemble musicalement cohérent quand les licences sont vérifiées |
+
+Limites honnêtes. Un index web ne peut pas fournir « téléversé cette semaine » : avec
+`site:soundcloud.com`, `time_range=week` renvoie 0 résultat, `month` en renvoie 2, et
+l'ensemble complet de 20 est entièrement plus ancien qu'un mois — le filtre est donc un réglage qui vaut
+désactivé par défaut. Et une licence Creative Commons n'implique pas un fichier téléchargeable : les artistes
+choisissent, et Jamendo vide `audiodownload` quand ils refusent, ce que la tâche détecte par
+morceau plutôt que de produire une commande de téléchargement qui ne récupère rien.
+
+Pour mémoire : cette tâche n'a jamais fonctionné auparavant. ddgr 2.2 plafonne `--num` à 25 et sort en code 2
+sans rien sur stdout, si bien que la demande de 50 la tuait en zéro seconde à chaque exécution
+planifiée, et le rapport qu'elle était censée envoyer en DM n'a jamais existé. Elle indique désormais pourquoi elle
+a échoué.
+
+---
+
+## 8. Intelligence de carrière
+
+Scanner automatisé d'opportunités de carrière avec une architecture anti-hallucination en deux phases.
+
+### 8.1 Conception en deux phases
+
+```
+  HTML page
+    +-> Phase 1: extract jobs (NO candidate profile) -> raw job list
+                                                            |
+  Candidate Profile + single job ---------------------------+
+    +-> Phase 2: score match -> repeat per job
+                                   +-> aggregate -> JSON + Signal alerts
+```
+
+La **phase 1** extrait les offres depuis le HTML brut sans voir le profil du candidat — ce qui réduit le risque que le LLM hallucine des offres correspondantes. La **phase 2** note chaque offre individuellement par rapport au profil.
+
+### 8.2 Seuils d'alerte
+
+| Catégorie | Score | Alerte ? |
+|----------|:-----:|:------:|
+| ⚡ Correspondance brûlante | ≥ 70 % | ✅ (jusqu'à 5 par scan) |
+| 🌍 Vaut le coup d'œil | 55–69 % + télétravail | ✅ (jusqu'à 2 par scan) |
+| Bonne / Faible | < 55 % | Tableau de bord uniquement |
+
+> Les sociétés de services (SII, GlobalLogic, Sysgo…) apparaissent sur le tableau de bord mais **ne déclenchent jamais d'alerte**.
+
+### 8.3 Suivi des salaires · `salary-tracker.py`
+
+S'exécute une fois par cycle (catégorie scrape). Sources : extraction de career-scan, API NoFluffJobs, JustJoinIT, Bulldogjob. Suit les rémunérations Linux embarqué / pilotes de caméra en Pologne. Historique glissant de 180 jours.
+
+### 8.4 Renseignement sur les entreprises · `company-intel.py`
+
+S'exécute une fois par cycle (catégorie company). Analyses approfondies de 43 entreprises suivies sur 8 sources : avis GoWork.pl, actualités DuckDuckGo, Layoffs.fyi, pages d'entreprise, 4programmers.net, Reddit, SemiWiki, Hacker News. Sentiment noté par LLM (-5 à +5) avec synthèse inter-entreprises.
+
+> **GoWork.pl :** la nouvelle SPA Next.js casse les scrapers. Le scanner utilise les anciennes URL `/opinie_czytaj,{entity_id}` (toujours rendues côté serveur).
+
+### 8.5 Veille brevets · `patent-watch.py`
+
+S'exécute une fois par cycle (catégorie scrape). Surveille 6 requêtes de recherche (MIPI CSI, caméra double IR/RGB, pipeline ISP, ADAS automobile, fusion de capteurs, V4L2/libcamera) sur Google Patents, EPO OPS et DuckDuckGo. Noté par mots-clés de pertinence × bonus pour les déposants surveillés.
+
+### 8.6 Éclaireur d'événements · `event-scout.py`
+
+S'exécute une fois par cycle (catégorie scrape). Découvre des événements tech avec une notation géographique (local 10, proche 8, Pologne 5, Europe 3, en ligne 9). Sources : Crossweb.pl, Konfeo, Meetup, Eventbrite, DDG, 14 sites de conférences connus.
+
+---
+
+# `PARTIE IV` — Benchmarks complets
+
+> 32 modèles LLM, 5 phases de mesure, 8 modèles de génération d'images. Toutes les mesures sur une seule carte BC-250. Validées statistiquement (CV < 1,5 % sur 8 modèles en 4K). Qualité notée par script Python (correspondance de mots-clés, analyse JSON, regex).
+
+<div align="center">
+
+| Métrique | Valeur |
+|--------|:-----:|
+| **Modèles LLM testés** | 32 |
+| **Score de qualité (médiane)** | 100 % (plafond du benchmark — même les modèles 3B obtiennent 93 %) |
+| **Modèles atteignant 64K de contexte rempli** | 25 sur 32 |
+| **Modèle le plus rapide** | 103,8 tok/s (llama3.2:3b) |
+| **Vitesse du chat principal** | 39,0 tok/s (gemma4-26b-q3, 26B MoE en Q3_K_M) |
+| **Fiabilité statistique** | CV < 1,5 % (8 modèles, 3 exécutions chacun) |
+| **Modèles de génération d'images** | 8 (27 s–167 s @ 512²) |
+
+</div>
+
+## B1. Méthodologie
+
+### B1.1 Suite de benchmarks
+
+Cinq phases de mesure :
+
+| Phase | Périmètre validé | Invite | Exécutions | Métrique clé |
+|:-----:|-----------------|--------|:----:|------------|
+| **Perf** | 32 modèles @ 4K | Standard ~400 tok | 1 | gen, prefill, TTFT, VRAM, GPU %, couches, swap |
+| **Stats** | 8 modèles @ 4K | Standard ~400 tok | 3 | Médiane, min, max, coefficient de variation |
+| **Contexte** | 30 modèles avec données exploitables (sur 32 tentés — 1 cassé, 1 échec de chargement) | Bloc de remplissage à 80 % | 1–2 | Dégradation de gen, mise à l'échelle du prefill, TTFT, swap, détection de troncature |
+| **Qualité** | Les 32 modèles | 5 types de tâches | 3 | Résumé, JSON, rappel de faits, instruction, arithmétique |
+| **Froid** | 2 modèles de production | Standard ~400 tok | 3 | TTFT à froid (déchargement → premier token) |
+
+**Plateforme :** Fedora 43, noyau 6.18.9, Mesa 25.3.4 RADV, Vulkan 1.4.328, Ollama 0.18.0. Cache KV Q4_0. Tous les services arrêtés pendant la mesure. Modèle déchargé entre les tests.
+
+**Contrôles de l'environnement :**
+- **Swap :** NVMe uniquement (fichier de 16 GiB sur NVMe). zram réglé à `disksize=0` (le périphérique existe mais est inactif — voir §3.5). Utilisation du swap relevée via `/proc/meminfo` avant et après chaque test.
+- **Versions logicielles :** les cinq phases ont tourné sur la pile logicielle identique listée ci-dessus. Aucune mise à jour de paquet entre les phases.
+- **Cache de pages :** le cache de pages de l'OS n'a **pas** été vidé entre les exécutions. Après le premier chargement d'un modèle, les pages du fichier GGUF restent dans le cache de pages Linux, si bien que les chargements à froid suivants lisent depuis la RAM plutôt que le NVMe. Cela explique l'écart entre l'exécution 1 et l'exécution 2 de qwen3.5:9b en B7 (11,9 s → 6,8 s). Les mesures de prefill et de génération ne sont pas affectées car elles sont limitées par le calcul GPU, pas par les E/S.
+- **État du KV :** Ollama jette tout le cache KV quand un modèle est déchargé (`ollama stop` ou expiration de `OLLAMA_KEEP_ALIVE`). Les exécutions répétées partent d'un cache KV froid. Les temps de prefill reflètent donc le traitement complet de l'invite, pas un état d'attention en cache.
+
+### B1.2 Comment nous mesurons
+
+<p align="center"><img src="images/risc.jpg" width="500"></p>
+
+- **Standardisation de l'invite :** tous les tests de performance utilisent une seule invite d'environ 400 tokens (architectures RISC vs CISC) avec `num_predict=100`
+- **Contexte rempli :** la mise à l'échelle du contexte remplit 80 % de `num_ctx` avec du vrai texte anglais (~500 tok par bloc) et vérifie que `prompt_eval_count` correspond aux tokens attendus — ce qui détecte la troncature silencieuse
+- **Notation de la qualité :** 5 tâches avec des contrôles déterministes réussite/échec, exécutées par un script Python de notation :
+  - **Résumé** — présence de mots-clés + nombre de phrases
+  - **Extraction JSON** — analyse valide + clés + valeurs
+  - **Rappel de faits** — mots-clés cibles présents
+  - **Suivi d'instructions** — nombre correct d'éléments
+  - **Arithmétique** — bonne réponse pour 17 × 23
+- **Validation statistique :** 3 exécutions par modèle, CV calculé. Les paires de mise à l'échelle du contexte de la phase 3 confirment une faible variance (moyenne 0,55 %, max 2,4 %) à tous les niveaux de contexte
+
+### B1.3 Ce que signifie « contexte rempli » (et pourquoi c'est important)
+
+> **Le constat le plus important :** allouer 128K de contexte (invite minuscule + `num_ctx` élevé) réussit toujours, mais **remplir** 128K avec de vrais tokens expire (TTFT > 20 min) pour chaque modèle testé. Les benchmarks Ollama antérieurs qui annoncent « 128K de contexte » sans le remplir sont trompeurs.
+
+Ollama **tronque aussi silencieusement** certains modèles à leur limite de contexte native sans aucune erreur. Vérifié : qwen2.5:3b → 32K natif, phi4:14b → 16K natif. Le champ `prompt_eval_count` semble être l'indicateur le plus fiable.
+
+---
+
+## B2. Validation statistique
+
+> CV < 1,5 % pour tous les modèles — les mesures uniques sont fiables sur ce système UMA thermiquement stable.
+
+| Modèle | Médiane Gen | Plage | CV % |
+|-------|:---------:|:-----:|:---:|
+| qwen3:14b | 26,6 | [26,6 – 26,7] | **0,2 %** |
+| mistral-nemo:12b | 34,0 | [33,9 – 34,0] | **0,2 %** |
+| qwen3:8b | 42,8 | [42,8 – 43,0] | **0,3 %** |
+| ★ qwen3.5:9b | 31,7 | [31,7 – 31,9] | **0,4 %** |
+| ★ Qwen3.5 MoE 35B-A3B | 37,5 | [37,3 – 37,6] | **0,4 %** |
+| Qwen3-30B-A3B (Q2_K) | 58,5 | [57,9 – 58,9] | **0,9 %** |
+| llama3.2:3b | 102,2 | [101,3 – 103,9] | **1,3 %** |
+| phi4-mini | 86,1 | [85,0 – 87,4] | **1,4 %** |
+
+Les plus grands modèles montrent la variance la plus serrée (0,2 %). Les plus petits en montrent un peu plus à cause de la granularité de mesure aux vitesses élevées.
+
+![Statistical validation — CV and speed ranges](images/charts/bench-statistical-cv.png)
+
+---
+
+## B3. Vitesse de génération
+
+> Invite standard (~400 tokens), `num_predict=100`, `num_ctx=4096`, une seule exécution. Trié par vitesse de génération. Deux profils 14B quasi identiques sont omis de ce classement : `qwen3-14b-16k` et `qwen3-14b-abl-nothink` (étiquette alternative de `huihui_ai/qwen3-abliterated:14b`).
+
+| # | Modèle | Paramètres | Quant | Gen tok/s | Prefill tok/s | TTFT | VRAM | Qualité |
+|:-:|-------|:------:|:-----:|:---------:|:-------------:|:----:|:----:|:-------:|
+| 1 | **llama3.2:3b** | 3,2B | Q4_K_M | **103,8** | 484,8 | 2,8 s | 2,2 GiB | 93 % |
+| 2 | **qwen2.5:3b** | 3,1B | Q4_K_M | **102,0** | 477,9 | 5,0 s | 2,1 GiB | 73 % |
+| 3 | **phi4-mini** | 3,8B | Q4_K_M | **87,0** | 346,3 | 6,2 s | 2,5 GiB | 93 % |
+| 4 | gemma3:4b | 4B | Q4_K_M | 76,5 | 357,1 | 6,5 s | 3,8 GiB | 100 % |
+| 5 | qwen3:4b | 4B | Q4_K_M | 73,6 | 314,0 | 4,0 s | 2,9 GiB | 33 %⁶ |
+| 6 | **Qwen3-Coder-30B-A3B** | 30,5B/3,3B | UD-IQ2_M | **62,2** | 149,0 | — | 11,0 GiB | 87 % |
+| 7 | **Qwen3-30B-A3B** (Q2_K) | 30,5B/3B | Q2_K | **59,0** | 131,5 | 17,0 s | 10,7 GiB | 27 %⁶ |
+| 9 | qwen2.5-coder:7b | 7,6B | Q4_K_M | 54,8 | 247,3 | 8,9 s | 4,4 GiB | 40 % |
+| 10 | llama3.1:8b | 8,0B | Q4_K_M | 51,3 | 196,9 | 9,9 s | 4,7 GiB | 93 % |
+| 11 | seed-coder-abliterate:8b | 8,3B | Q4_K_M | 50,8 | 216,7 | 9,8 s | 4,8 GiB | 87 % |
+| 12 | lexi-8b (sans censure) | 8,0B | Q4_0 | 49,9 | 299,0 | 10,2 s | 4,5 GiB | 100 % |
+| 13 | granite3.3:8b | 8B | Q4_K_M | 45,8 | 173,0 | 8,9 s | 4,9 GiB | 80 % |
+| 14 | qwen3-abl-nothink:8b | 8,2B | Q4_K_M | 45,6 | 192,7 | 7,7 s | 4,9 GiB | 100 % |
+| 15 | qwen3-abliterated:8b | 8,2B | Q4_K_M | 45,5 | 208,8 | 3,4 s | 4,9 GiB | 100 % |
+| 16 | glm4:9b | 9B | Q4_K_M | 44,9 | 201,4 | 11,2 s | 5,1 GiB | 93 % |
+| 17 | deepseek-r1:8b | 8B | Q4_K_M | 43,2 | 184,8 | 8,0 s | 5,1 GiB | 73 % |
+| 18 | **qwen3:8b** | 8,2B | Q4_K_M | **43,1** | 192,7 | 7,7 s | 5,1 GiB | 100 % |
+| 19 | qwen3:8b-nothink | 8,2B | Q4_K_M | 43,1 | 209,7 | 3,4 s | 5,1 GiB | 100 % |
+| 20 | gemma2:9b | 9,2B | Q4_0 | 38,2 | 194,8 | 12,5 s | 6,9 GiB | 100 % |
+| 21 | ★ **Qwen3.5 MoE 35B-A3B** | **35B/3B** | **UD-IQ2_M** | **37,5** | 127,5 | 17,4 s | **12,3 GiB** | **93 %** |
+| 22 | mistral-nemo:12b | 12,2B | Q4_0 | 34,1 | 159,8 | 13,0 s | 6,7 GiB | 80 % |
+| 23 | ★ **qwen3.5:9b** | **9,7B** | **Q4_K_M** | **31,7** | 171,3 | 11,2 s | **7,9 GiB** | **100 %** |
+| 24 | qwen3:8b-q8_0 | 8,2B | Q8_0 | 31,2 | 237,2 | 12,6 s | 8,5 GiB | 100 % |
+| 25 | gemma3:12b | 12B | Q4_K_M | 29,1 | 135,1 | 12,9 s | 8,7 GiB | 100 % |
+| 26 | deepseek-r1:14b | 14B | Q4_K_M | 28,7 | 101,4 | 16,0 s | 8,5 GiB | 100 % |
+| 27 | phi4:14b | 14,7B | Q4_K_M | 28,6 | 108,2 | 15,8 s | 8,5 GiB | 100 % |
+| 28 | qwen3-abliterated:14b | 14,8B | Q4_K_M | 27,4 | 110,6 | 13,2 s | 8,7 GiB | 100 % |
+| 29 | qwen3:14b | 14,8B | Q4_K_M | 26,8 | 108,6 | 13,3 s | 8,9 GiB | 100 % |
+| 30 | qwen2.5:7b | 7,6B | Q4_K_M | 55,0² | 147,9² | —² | 4,4 GiB | 20 %² |
+| 31 | qwen3.5-27b-iq2m | 26,9B | IQ2_M | 11,0 | 54,2 | 17,6 s | 13,4 GiB | 0 %⁷ |
+
+> ★ = modèle de production. ² = bug de chargement intermittent (72 % d'échecs). ⁶ = les tokens de réflexion fuient dans la réponse. ⁷ = toutes les tâches de qualité ont expiré.
+
+> **Tous les modèles testés tournent à 100 % de déport GPU** après le réglage du GTT (16 GiB). Les 850 Mo de swap du qwen3.5-35b-a3b-iq2m (Qwen MoE) sont des pages de l'OS poussées vers le NVMe — pas des poids de modèle.
+
+![Generation speed — all models](images/charts/bench-generation-speed-all.png)
+
+### Vitesse vs qualité
+
+![Speed vs quality scatter](images/charts/bench-speed-vs-quality.png)
+
+> Taille de bulle = nombre de paramètres. Or = modèles de production. Le « point d'équilibre » est le quadrant supérieur droit : rapide + haute qualité. Note : le benchmark de qualité utilise des tâches simples où la plupart des modèles dépassent 90 % — il ne mesure ni la profondeur de raisonnement ni la nuance de génération, où les grands modèles sont censés surpasser les petits.
+
+### Utilisation de la VRAM
+
+![VRAM usage — all models](images/charts/bench-vram-usage.png)
+
+> Tous les modèles tiennent dans le budget Vulkan de 16,5 GiB. Le repli Qwen MoE (12,3 GiB) laisse ~4 GiB libres en contexte 4K — suffisant pour la croissance du cache KV jusqu'à 64K rempli.
+
+---
+
+## B4. Évaluation de la qualité
+
+> 5 tâches × 3 exécutions par modèle. Notées par script Python (correspondance de mots-clés, analyse JSON, regex, nombre exact). Les 32 modèles testés.
+
+| # | Modèle | Résumé | JSON | Faits | Instr | Arith | Total | % |
+|:-:|-------|:---:|:----:|:----:|:-----:|:-----:|:-----:|:-:|
+| 1 | gemma3:4b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 2 | lexi-8b (sans censure) | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 3 | qwen3-abl-nothink:8b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 4 | qwen3-abliterated:8b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 5 | qwen3:8b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 6 | qwen3:8b-nothink | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 7 | qwen3:8b-q8_0 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 8 | gemma2:9b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 9 | ★ qwen3.5:9b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 10 | ★ gemma4-26b-q3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 11 | gemma3:12b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 11 | phi4:14b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 12 | huihui_ai/qwen3-abliterated:14b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 13 | qwen3-14b-abl-nothink (même modèle, étiquette alt.) | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 14 | qwen3-14b-16k | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 15 | qwen3:14b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 16 | deepseek-r1:14b | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | **15/15** | **100** |
+| 17 | ★ Qwen3.5 MoE 35B-A3B | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | **14/15** | **93** |
+| 18 | phi4-mini | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | **14/15** | **93** |
+| 19 | llama3.2:3b | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | **14/15** | **93** |
+| 20 | llama3.1:8b | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 | **14/15** | **93** |
+| 21 | glm4:9b | 2/3 | 3/3 | 3/3 | 3/3 | 3/3 | **14/15** | **93** |
+| 22 | Qwen3-Coder-30B-A3B | 1/3 | 3/3 | 3/3 | 3/3 | 3/3 | **13/15** | **87** |
+| 23 | seed-coder-abliterate:8b | 3/3 | 3/3 | 3/3 | 3/3 | 1/3 | **13/15** | **87** |
+| 24 | granite3.3:8b | 3/3 | 3/3 | 3/3 | 3/3 | 0/3 | **12/15** | **80** |
+| 25 | mistral-nemo:12b | 3/3 | 3/3 | 3/3 | 3/3 | 0/3 | **12/15** | **80** |
+| 26 | qwen2.5:3b | 3/3 | 0/3 | 3/3 | 2/3 | 3/3 | **11/15** | **73** |
+| 27 | deepseek-r1:8b | 3/3 | 3/3 | 3/3 | 2/3 | 0/3 | **11/15** | **73** |
+| 28 | qwen2.5-coder:7b | 0/3 | 0/3 | 3/3 | 0/3 | 3/3 | **6/15** | **40** |
+| 29 | qwen3:4b ⁶ | 1/3 | 0/3 | 3/3 | 0/3 | 1/3 | **5/15** | **33** |
+| 30 | Qwen3-30B-A3B (Q2_K) ⁶ | 0/3 | 0/3 | 3/3 | 0/3 | 1/3 | **4/15** | **27** |
+| 31 | qwen2.5:7b² | 0/3 | 0/3 | 3/3 | 0/3 | 0/3 | **3/15** | **20** |
+| 32 | qwen3.5-27b-iq2m⁷ | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | **0/15** | **0** |
+
+> ⁶ Les tokens de réflexion fuient dans la réponse visible — les scores reflètent l'épuisement du budget de tokens, pas la capacité réelle.
+> ² qwen2.5:7b a 72 % d'échecs de chargement intermittents ; il produit du charabia quand il se charge. Seul le rappel de faits passe (mot-clé « W » trouvé).
+> ⁷ qwen3.5-27b-iq2m : les 15 tâches ont expiré à 180 s ou le modèle n'a pas pu se charger du tout.
+
+**Résumé des niveaux de qualité :**
+- **100 %** — 17 modèles (tous les 14B, tous les Qwen3 8B, gemma3:4b/12b, gemma2:9b, lexi-8b, qwen3.5:9b, gemma4-26b-q3)
+- **93 %** — 5 modèles (MoE 35B, phi4-mini, llama3.2:3b, llama3.1:8b, glm4:9b) — chacun a raté une tâche
+- **87 %** — 2 modèles (Qwen3-Coder-30B-A3B a raté le résumé ; seed-coder-abliterate:8b a raté l'arithmétique)
+- **80 %** — 2 modèles (granite3.3:8b, mistral-nemo:12b échouent en arithmétique)
+- **73 %** — 2 modèles (qwen2.5:3b échoue en JSON, deepseek-r1:8b échoue en arithmétique)
+- **≤ 40 %** — 3 modèles (fuite de réflexion ou spécialisés sur une tâche)
+- **20 %** — 1 modèle (qwen2.5:7b — bug de chargement intermittent, sortie incohérente)
+- **0 %** — 1 modèle (qwen3.5-27b-iq2m — toutes les tâches ont expiré ou échec de chargement)
+
+![Quality scores — all models](images/charts/bench-quality-all.png)
+
+![Quality by task category](images/charts/bench-quality-tasks.png)
+
+> **L'arithmétique (17×23)** est la tâche la plus difficile — 8 modèles obtiennent moins de 3/3 (5 à 0/3, 3 à 1/3). Le rappel de faits est le plus facile — tous les modèles testables le réussissent. Les schémas d'échec sont propres aux modèles, pas liés au matériel.
+
+---
+
+## B5. Mise à l'échelle du contexte — contexte rempli
+
+> **Méthodologie :** remplissage de 80 % de vrais tokens avec détection de troncature via `prompt_eval_count`. La profondeur des tests a varié : 6 modèles cœur de la phase 3 (2 exécutions par configuration), 2 modèles de comblement (1–2 exécutions), 22 modèles du balayage (1 exécution, validée par le CV < 1,5 % de la phase 2), 2 modèles du benchmark étendu (même méthodologie, plage 4K–128K).
+>
+> **Couverture :** 31 des 33 modèles ont terminé les tests de contexte rempli ; 25 atteignent le plafond de 64K, 1 atteint 48K (gemma4-26b-q3). Deux modèles n'ont pas pu produire de résultats : qwen2.5-coder:7b (pec=0 à tous les remplissages) et qwen3.5-27b-iq2m (échec de préchauffage).
+
+### B5.1 Modèles de production — vitesse vs contexte rempli
+
+**Historique des mesures :** trois campagnes de mesure indépendantes montrent des résultats cohérents de 4K à 32K à ±1 tok/s près. À 64K, une régression significative est apparue entre la campagne initiale et un retest ultérieur — documentée ci-dessous comme point d'investigation ouvert.
+
+| Modèle | 4K | 16K | 32K | 48K | 64K (initial) | 64K (après uptime) | Dégradation (4K→32K) |
+|-------|:--:|:---:|:---:|:---:|:---:|:---:|:-----------:|
+| ★ **Qwen3.5 MoE 35B-A3B** | 35,6 | 31,9 | 28,5 | — | **22,9** | **0,7** ⚠️ | **−20 %** |
+| ★ **qwen3.5:9b** | 31,1 | 29,4 | 27,0 | — | **23,4** | — | **−13 %** |
+| 🏆 **gemma4-26b-q3** | 35,2 | 31,1 | 27,7 | **25,0** | EXPIRATION | — | **−29 %** (4K→48K) |
+| phi4-mini | 74,3 | 48,7 | 33,2 | — | 20,3 | — | −55 % |
+| qwen3:8b | 39,4 | 30,3 | 22,5 | — | 15,4 | — | −43 % |
+| qwen3:14b | 25,2 | 20,7 | 16,7 | — | 12,0 | — | −34 % |
+| gemma3:4b | 74,8 | 72,3 | 70,0 | — | **65,1** | — | **−6 %** 🏆 |
+| gemma3:12b | 28,4 | 27,5 | 26,3 | — | **24,2** | — | **−7 %** |
+
+> **⚠️ Régression à 64K en cours d'investigation :** le MoE a tourné un contexte rempli de 64K à 22,9 tok/s lors de la campagne initiale (phase 3, exécution isolée à froid, TTFT de 302 s, 38K tokens d'invite, delta de swap de 328 Mo). Lors d'un retest isolé ultérieur (même méthodologie de script), 64K n'a produit que **0,7 tok/s** (TTFT de 596 s, 30K tokens d'invite). Le système avait 19 h de fonctionnement au moment du retest. 4K–32K a été reproduit à ±1 tok/s près sur les trois campagnes. Cause probable : fragmentation de la mémoire UMA après une longue durée de fonctionnement — confirmé par le test après redémarrage à froid du §4.10, où Ollama a atteint 28,7 tok/s à 64K. La valeur initiale (22,9 tok/s) est conservée comme référence de bon fonctionnement.
+
+> Valeurs 4K–32K : médiane de 3 campagnes de mesure (initiale, balayage par lots, retest isolé). **gemma3:4b** montre la plus faible dégradation globale. Toutes les données 64K du Qwen MoE montrent 100 % de déport GPU (41/41 couches) dans les deux tests.
+
+![Context degradation — production models](images/charts/bench-context-degradation.png)
+
+### B5.2 Balayage complet du contexte rempli
+
+**Trois campagnes de mesure (R1 : initiale, R2 : balayage par lots, R3 : retest isolé).** Les valeurs 4K–32K sont cohérentes à ±1 tok/s près entre les campagnes. R2 (19 modèles en séquence, délai de 600 s) a fait échouer certains modèles à cause de la contention de VRAM entre modèles — ils sont signalés. R3 a exécuté Qwen MoE et deepseek-r1:14b en isolation pour vérifier.
+
+| Modèle | 4K | 16K | 32K | 64K | Plafond | Campagnes |
+|-------|:--:|:---:|:---:|:---:|:-------:|:------:|
+| llama3.2:3b | 87,8 | 56,3 | 38,3 | 23,3 | **64K** | R1+R2 |
+| gemma3:4b | 74,8 | 72,3 | 70,0 | 65,1 | **64K** | R1+R2 |
+| qwen3:4b | 61,4 | 40,1 | 28,5 | 17,6 | **64K** | R1+R2 |
+| Qwen3-30B-A3B (Q2_K) | 53,6 | 40,1 | 30,0 | 20,4 → —⁵ | **64K** → **32K**⁵ | R1+R2 |
+| Qwen3-Coder-30B-A3B | 58,4 | 42,8 | 32,6 | 22,9 | **64K** | R1 |
+| llama3.1:8b | 47,0 | 35,6 | 26,5 | 17,6 | **64K** | R1+R2 |
+| seed-coder-abliterate:8b | 46,1 | 34,7 | 25,7 | 17,9 | **64K** | R1+R2 |
+| lexi-8b | 45,3 | 33,4 | 25,0 | 16,4 | **64K** | R1 |
+| qwen3-abl-nothink:8b | 41,4 | 30,6 | 22,7 | 14,2 | **64K** | R1 |
+| qwen3-abliterated:8b | 40,9 | 30,4 | 22,7 | 14,8 | **64K** | R1 |
+| granite3.3:8b | 40,2 | 27,8 | 19,8 | 12,2 | **64K** | R1 |
+| deepseek-r1:8b | 39,5 | 29,7 | 22,3 | 14,8 | **64K** | R1 |
+| qwen3:8b | 39,4 | 30,3 | 22,5 | 15,4 | **64K** | R1+R2 |
+| qwen3:8b-nothink | 39,7 | 28,6 | 21,2 | 14,8 | **64K** | R1 |
+| glm4:9b | 37,0 | 23,3 | 15,5 | 9,2 | **64K** | R1+R2 |
+| gemma3:12b | 28,4 | 27,5 | 26,3 | 24,2 | **64K** | R1+R2 |
+| mistral-nemo:12b | 31,8 | 24,7 | 19,1 | 13,1 | **64K** | R1+R2 |
+| qwen3-abliterated:14b | 25,9 | 20,8 | 16,5 | 11,7 | **64K** | R1 |
+| qwen3-14b-16k | 25,9 | 20,8 | 16,6 | 11,7 | **64K** | R1 |
+| qwen3:8b-q8_0 | 29,3 | 23,6 | 18,7 | 13,1 | **64K** | R1 |
+| qwen3:14b | 25,2 | 20,7 | 16,7 | 11,0 → —⁵ | **64K** → **32K**⁵ | R1+R2 |
+| phi4:14b | 26,0 | 19,5 | ✂️ 16K | — | **16K** | R1+R2 |
+| gemma2:9b | 29,6 | 17,1 | ✂️ 8K | — | **8K³** | R1+R2 |
+| deepseek-r1:14b | 26,5 | 19,7 | 14,8 | ⚠️ 2,3 → 0,1⁶ | **32K** | R1+R3 |
+| ★ Qwen3.5 MoE 35B-A3B | 35,6 | 31,9 | 28,5 | 22,9 → 0,7⁶ | **64K** → **??**⁶ | R1+R2+R3 |
+| ★ qwen3.5:9b | 31,1 | 29,4 | 27,0 | 23,4 | **64K** | R2 |
+| 🏆 gemma4-26b-q3 | 35,2 | 31,1 | 27,7 | EXPIRATION | **48K** | R4 |
+
+> 🏆 gemma4-26b-q3 testé en R4 (exécution dédiée, 6 tailles de contexte de 4K à 48K, livraison de charge par SCP). 40K=26,4, 48K=25,0 tok/s. L'allocation à 65K expire.
+
+> ✂️ = tronqué silencieusement à la limite native (`prompt_eval_count` plat sur toutes les tailles de contexte). ³ = gemma2:9b tronque à 8K natif. ⁵ = R1 a mesuré 64K OK ; R2 (lot séquentiel) a échoué — probablement une contention de VRAM entre modèles. Les valeurs individuelles sont présentées « ancienne → nouvelle ».
+
+> ⁶ **Régression à 64K (Qwen MoE + deepseek) :** les deux modèles ont montré une réduction de vitesse de 10 à 30× à 64K entre la campagne initiale et un retest ultérieur (voir tableau ci-dessous). Les données 4K–32K sont cohérentes entre les campagnes (±1 tok/s). Le retest était isolé (déchargement complet + 15 s de pause entre chaque taille de contexte), ce qui écarte la contention de VRAM. Le système avait 19 h de fonctionnement au moment du retest. Probablement une fragmentation de la mémoire UMA — confirmé par le §4.10 où Ollama après redémarrage atteignait 28,7 tok/s à 64K.
+
+**Détail de la régression à 64K — Qwen MoE et deepseek-r1:14b :**
+
+| Modèle | Métrique | Initial (R1) | Retest (R3) | Variation |
+|-------|--------|:-----------:|:----------:|:------:|
+| Qwen3.5 MoE 35B-A3B | gen tok/s | **22,9** | **0,7** | −97 % |
+| Qwen3.5 MoE 35B-A3B | prefill tok/s | 135 | 58 | −57 % |
+| Qwen3.5 MoE 35B-A3B | TTFT (s) | 302 | 596 | +97 % |
+| Qwen3.5 MoE 35B-A3B | tokens d'invite | 38 348 | 30 614 | −20 % |
+| Qwen3.5 MoE 35B-A3B | delta de swap | +328 Mo | — | — |
+| deepseek-r1:14b | gen tok/s | **2,3** | **0,1** | −96 % |
+| deepseek-r1:14b | TTFT (s) | — | 13 084 | 3,6 heures |
+| deepseek-r1:14b | tokens d'invite | — | 30 609 | — |
+
+### B5.3 Grille des plafonds de contexte
+
+![Context ceiling heatmap](images/charts/bench-context-heatmap.png)
+
+| Plafond | Modèles |
+|:-------:|:------:|
+| **64K** | 22 modèles (69 %) — dont Coder-30B, Q2_K, qwen3:14b (données de la campagne initiale) |
+| **64K (dégradé)** | 2 modèles (MoE, deepseek-r1:14b) — 64K fonctionne mais avec une grave régression de vitesse lors du retest (probablement une fragmentation UMA)⁶ |
+| **48K** | 1 modèle (★ gemma4-26b-q3) — 4K–48K rempli vérifié, 25,0 tok/s à 48K, sans troncature. 65K expire |
+| **32K** | 3 modèles (qwen2.5:3b¹, qwen2.5:7b, plafond pratique du ★ MoE) |
+| **16K** | 1 modèle (phi4:14b³) |
+| **8K** | 1 modèle (gemma2:9b³) |
+| **Cassé** | 2 modèles (qwen2.5-coder:7b pec=0, qwen3.5-27b trop gros) |
+
+> ¹ Plafond de qwen2.5:3b issu du benchmark étendu. ³ phi4:14b et gemma2:9b tronquent silencieusement — leurs plafonds réels en contexte rempli sont respectivement 16K et 8K. ⁶ Le MoE a atteint 22,9 tok/s @64K initialement mais seulement 0,7 tok/s au retest après une longue durée de fonctionnement — probablement une fragmentation UMA (voir B5.2). Le **plafond pratique pour les charges sensibles au temps est 32K** (28,5 tok/s, stable sur toutes les campagnes). ⁹ gemma4-26b-q3 vérifié de 4K à 48K rempli (25,0 tok/s à 48K, TTFT de 190,9 s) ; l'allocation à 65K expire.
+
+### B5.4 Mise à l'échelle du débit de prefill
+
+| Modèle | 4K | 16K | 32K | 48K | 64K (initial) | 64K (après uptime) |
+|-------|:--:|:---:|:---:|:---:|:---:|:---:|
+| ★ Qwen3.5 MoE 35B-A3B | 239 | 215 | 182 | — | **135** | **58** ⚠️ |
+| 🏆 gemma4-26b-q3 | 270 | 219 | 177 | **148** | EXPIRATION | — |
+| ★ qwen3.5:9b | 227 | 206 | 182 | — | 145 | — |
+| phi4-mini | 452 | 289 | 194 | — | 117 | — |
+| qwen3:8b | 225 | 158 | 111 | — | 71 | — |
+| qwen3:14b | 125 | 93 | 68 | — | — | — |
+| deepseek-r1:14b | 121 | 91 | 69 | — | — | **2,4** ⚠️ |
+
+> Débit de prefill (tok/s) en contexte rempli à 80 %. gemma4-26b-q3 atteint 270 tok/s à 4K (le plus élevé des modèles de production), en se dégradant progressivement à 148 tok/s à 48K. Le Qwen3.5 MoE 35B-A3B et qwen3.5:9b convergent tous deux vers ~230 tok/s de prefill à 4K. À 64K, le MoE montre une régression de prefill de 2,3× entre la campagne initiale (135 tok/s) et le retest (58 tok/s) — même système, même version d'Ollama. Le prefill de deepseek-r1:14b s'est effondré à 2,4 tok/s à 64K au retest (contre ~40 tok/s estimés initialement). Voir la note de régression ⁶ en B5.2.
+
+### B5.5 TTFT en contexte rempli (cœur de la phase 3, exécution 1)
+
+| Modèle | 4K | 16K | 32K | 48K | 64K |
+|-------|:--:|:---:|:---:|:---:|:---:|
+| ★ Qwen3.5 MoE 35B-A3B | 26 s | 63 s | 126 s | — | **302 s** |
+| 🏆 gemma4-26b-q3 | 11 s | 43 s | 107 s | **191 s** | EXPIRATION |
+| ★ qwen3.5:9b | 117 s¹ | 57 s | 116 s | — | **279 s** |
+| phi4-mini | 11 s | 37 s | 105 s | — | — |
+| qwen3:14b | 30 s | 115 s | 287 s | — | — |
+
+> ¹ Le TTFT élevé à 4K inclut le temps de chargement du modèle (le modèle n'était pas chargé avant ce test dans la séquence). Quatre des six modèles cœur de la phase 3 sont présentés (qwen3:8b et mistral-nemo:12b omis par souci de concision).
+
+> **Pour le chat interactif**, le plafond pratique est de 16K–32K rempli (TTFT de 1–2 min). Au-delà de 32K, le TTFT dépasse 2 minutes — acceptable uniquement pour le traitement par lots.
+
+---
+
+## B6. Qualité sur contexte long
+
+> **Ce que cela teste et pourquoi c'est important :**
+> B5 mesure la *vitesse* en contexte rempli — le modèle peut-il encore générer des tokens quand le cache KV est plein ? B6 mesure l'*exactitude* — le modèle peut-il encore *utiliser* ce qui se trouve dans ce contexte ?
+>
+> Les charges réelles (revue de code sur un gros diff, résumé d'un vidage de journaux, corrélation de données de capteurs) exigent que le modèle (1) trouve un fait précis enfoui dans des milliers de tokens, (2) relie plusieurs faits éloignés les uns des autres, et (3) remarque quand deux informations se contredisent. Si la qualité du contexte se dégrade avant la vitesse du contexte, la fenêtre supplémentaire est inutile.
+>
+> **B6.1** est la référence : planter un fait connu et le demander en retour — pure récupération. **B6.2** relève la barre : la réponse exige d'enchaîner 3 faits dispersés via de l'arithmétique, ou de repérer une contradiction entre deux études séparées par des milliers de tokens de remplissage. Ce sont les opérations qui cassent en premier quand la fenêtre d'attention effective d'un modèle est plus courte que la longueur de contexte annoncée.
+
+### B6.1 Récupération de faits intégrés (16K) — 100 % de réussite
+
+Trois faits uniques intégrés aux positions 25 %, 50 % et 75 % dans un contexte rempli de 16K :
+
+| Modèle | Début (25 %) | Milieu (50 %) | Fin (75 %) | Total |
+|-------|:---:|:---:|:---:|:---:|
+| ★ gemma4-26b-q3 | **2/2** ✅ | **2/2** ✅ | **2/2** ✅ | **6/6** |
+| ★ Qwen3.5 MoE 35B-A3B | **2/2** ✅ | **2/2** ✅ | **2/2** ✅ | **6/6** |
+| ★ qwen3.5:9b | **2/2** ✅ | **2/2** ✅ | **2/2** ✅ | **6/6** |
+| phi4-mini | **2/2** ✅ | **2/2** ✅ | **2/2** ✅ | **6/6** |
+| **Total** | | | | **24/24** (100 %) |
+
+### B6.2 Raisonnement multi-sauts et synthèse longue portée (16K + 32K)
+
+Quatre tâches en contexte rempli de 16K et 32K (80 % de remplissage, 5 domaines textuels divers). Faits intégrés à des positions connues. Notation : inclusion déterministe de chaînes. Deux exécutions indépendantes ; invites complètes, réponses et notation enregistrées dans `benchmarks/results-longctx/`.
+
+**Quatre types de tests :**
+- **multihop_budget** — 3 faits → 4,2 M$ × 60 % × 50 % = 1,26 M$
+- **multihop_population** — 3 faits → 840K × 35 % × 20 % = 58 800
+- **synthesis_contradictions** — identifier 2 études contradictoires sur la température des océans
+- **synthesis_timeline** — ordonner chronologiquement 3 événements biotech datés
+
+**Résultats par modèle (exécution 1 / exécution 2) :**
+
+| Modèle | 16K (R1/R2) | 32K (R1/R2) | Combiné |
+|-------|:---:|:---:|:---:|
+| ★ gemma4-26b-q3 | 3/4 / 3/4 | 2/4 / 3/4 | **11/16** |
+| ★ Qwen3.5 MoE 35B-A3B | 3/4 / 2/4 | 3/4 / 2/4 | **10/16** |
+| qwen3.5:9b | 2/4 / 3/4 | 3/4 / 2/4 | **10/16** |
+| phi4-mini | 1/4 / 3/4 | 2/4 / 2/4 | **8/16** |
+
+**Détail par tâche (64 essais : 4 modèles × 2 contextes × 2 exécutions) :**
+
+| Tâche | Combiné | Schéma |
+|------|:--------:|---------|
+| multihop_budget | **1/16** | Échec quasi universel — les modèles écrivent « 1 260 000 $ » mais le contrôle attend « 1.26 » |
+| multihop_population | **7/16** | Variable — le lien entre faits est parfois manqué à 32K |
+| synthesis_contradictions | **15/16** | Solide — détection des contradictions fiable sur toutes les exécutions |
+| synthesis_timeline | **16/16** | Réussite universelle — l'ordonnancement temporel est la tâche la plus facile |
+
+![Long-context quality heatmap](images/charts/bench-longctx-quality.png)
+
+> **Enseignement clé :** les tâches de synthèse sont nettement plus fiables que l'arithmétique multi-sauts (31/32 contre 8/32 sur les deux exécutions). gemma4-26b-q3 mène avec 11/16 (parfait sur toutes les tâches de synthèse), suivi du MoE 35B et de qwen3.5:9b, à égalité à 10/16, puis phi4-mini à 8/16. Les résultats varient entre exécutions (variance d'échantillonnage du LLM), mais les schémas par tâche sont cohérents.
+
+---
+
+## B7. Temps de démarrage à froid
+
+| Modèle | Exécution 1 | Exécution 2 | Exécution 3 | Médiane | Temps de chargement |
+|-------|:-----:|:-----:|:-----:|:------:|:---------:|
+| ★ gemma4-26b-q3 | 19,1 s | 17,7 s | 17,6 s | **17,7 s** | 16,7 s (~690 Mo/s) |
+| ★ Qwen3.5 MoE 35B-A3B | 18,0 s | 18,0 s | 17,5 s | **18,0 s** | 16,2 s (~660 Mo/s) |
+| ★ qwen3.5:9b | 11,9 s | 6,8 s | 7,0 s | **7,0 s** | 5,6 s (~1,1 Go/s) |
+
+> L'exécution 1 de qwen3.5:9b est ~70 % plus lente que les exécutions 2/3 parce que le fichier GGUF n'était pas encore dans le cache de pages Linux. Les chargements suivants lisent depuis les pages RAM en cache. Le MoE ne montre aucun écart parce que son GGUF était déjà en cache depuis les tests précédents. Le cache de pages n'a pas été vidé entre les exécutions (voir B1.1).
+
+Avec `OLLAMA_KEEP_ALIVE=30m`, le démarrage à froid n'intervient qu'après 30 minutes d'inactivité. TTFT à chaud : 0,3–1,7 s.
+
+**Profil de latence du chat (gemma4-26b-q3, principal) :**
+
+| État | TTFT | Vitesse de gen |
+|-------|:----:|:---------:|
+| À chaud, invite courte (< 1K) | **0,3–1,7 s** | 39,0 tok/s |
+| À chaud, invite moyenne (~3K) | **~15 s** | 39,0 tok/s |
+| Démarrage à froid (après 30 min) | **~17,7 s** | 39,0 tok/s |
+| Contexte rempli de 16K | **~51 s** | 32 tok/s |
+| Contexte rempli de 32K | **~125 s** | 28 tok/s |
+| Contexte rempli de 48K (plafond) | **~191 s** | — |
+| Contexte rempli de 64K (repli MoE) | **~302 s** | 22,9 tok/s |
+
+---
+
+## B8. Impact de la quantification
+
+| Quant du modèle | Gen tok/s | Prefill | VRAM @4K | Swap | Notes |
+|:-----------:|:---------:|:-------:|:--------:|:----:|-------|
+| qwen3:8b Q4_K_M | **43,1** | 192,7 | 5,1 GiB | 510 Mo | Standard |
+| qwen3:8b Q8_0 | **31,2** | 237,2 | 8,5 GiB | 1047 Mo | 28 % plus lent, 67 % de VRAM en plus |
+
+> Q4_K_M + cache KV Q4_0 est le point d'équilibre pour ce matériel — la perte de 28 % de vitesse du Q8_0 ne vaut pas le gain marginal de précision pour les tâches de production.
+>
+> **Pourquoi le swap augmente :** la BC-250 n'a que ~14 GiB de RAM système utilisable (le noyau et le firmware réservent ~2 GiB des 16 GiB de GDDR6). Sur ce système UMA, les allocations GPU proviennent du même pool physique. Même le Q4_K_M (modèle de 5,1 GiB) montre 510 Mo de swap — l'OS échange des processus d'arrière-plan et du cache de pages pour faire de la place. En Q8_0 (8,5 GiB), le modèle plus gros laisse moins de marge pour tout le reste, ce qui double la pression sur le swap.
+
+---
+
+## B9. Benchmarks de génération d'images
+
+> sd.cpp, Vulkan GFX1013. Ollama arrêté pendant les tests de génération d'images. Tous en 512×512 avec la même invite et la seed 42.
+
+### B9.1 Comparaison directe
+
+| Modèle | Temps @512² | Étapes | VRAM | Encodeur |
+|-------|:----------:|:-----:|:----:|:-------:|
+| **SD-Turbo** | **27 s** | 4 | 2 Go | intégré |
+| **FLUX.2-klein-4B** | **37 s** | 4 | 6 Go | Qwen3-4B |
+| **Chroma flash** | **67 s** | 4 | 8,4 Go | T5-XXL |
+| **FLUX.2-klein-9B** ★ | **67 s** | 4 | 11,8 Go | Qwen3-8B |
+| **SD3.5-medium** | **102 s** | 28 | 6 Go | CLIP+T5 |
+| **FLUX.1-schnell** | **107 s** | 4 | 10 Go | CLIP+T5 |
+| **FLUX.1-kontext-dev** | **132 s** | 20 | 10 Go | CLIP+T5 |
+| **FLUX.1-dev** | **167 s** | 20 | 10 Go | CLIP+T5 |
+
+★ = défaut de production (meilleure qualité testée à vitesse pratique)
+
+![Image generation comparison](images/charts/bench-image-gen.png)
+
+### B9.2 Mise à l'échelle de la résolution — FLUX.2-klein
+
+**FLUX.2-klein-9B (production) :**
+
+| Résolution | Étapes | Temps | s/étape |
+|:----------:|:-----:|:----:|:------:|
+| 512×512 | 4 | 67 s | 16,8 |
+| 768×768 | 4 | 97 s | 24,2 |
+| 1024×1024 | 4 | 147 s | 36,8 |
+| 512×512 | 8 | ❌ OOM | — |
+
+**FLUX.2-klein-4B (alternative rapide) :**
+
+| Résolution | Étapes | Temps | s/étape |
+|:----------:|:-----:|:----:|:------:|
+| 512×512 | 4 | 37 s | 9,2 |
+| 768×768 | 4 | 52 s | 13,0 |
+| 1024×1024 | 4 | 82 s | 20,5 |
+| 512×512 | 8 | 42 s | 5,2 |
+| 1024×1024 | 8 | 122 s | 15,2 |
+
+### B9.3 Vidéo et upscaling
+
+| Tâche | Modèle | Détails | Temps |
+|------|-------|---------|:----:|
+| **Vidéo** | WAN 2.1 T2V 1.3B Q4_0 | 480×320, 17 images, 50 étapes | **~38 min** |
+| **Upscale 4×** | ESRGAN (tuile 192) | 512² → 2048² | **22 s** |
+| **Upscale 16×** | ESRGAN (128×2 passes) | 512² → 8192² (67 MP) | **4:50** |
+
+---
+
+## B10. Recommandations de modèles
+
+Ceci est l'unique tableau de recommandations faisant autorité pour la BC-250.
+Chaque chiffre ci-dessous provient de l'annexe des benchmarks ; les notes de provenance suivent.
+
+| Cas d'usage | Modèle | Gen tok/s | Ctx rempli | Qualité | Pourquoi |
+|----------|-------|:---------:|:----------:|:-------:|-----|
+| **🏆 Chat principal** | gemma4-26b-q3 | 39,0 | **48K vérifié** | 100 % | Plus grand modèle 100 % déporté sur GPU (13,5 GiB) ; 1238 tok/s de prefill ; MoE à 128 experts avec ~3,8B actifs. 35→25 tok/s (4K→48K), sans troncature. Alimente aussi les 25+ scripts automatisés |
+| **🏆 Repli (> 40K)** | qwen3.5-35b-a3b-iq2m | 37,5 | **32K pratique** | 93 % | Plus grande capacité de connaissances tenant dans 16 Go d'UMA ; rapide grâce au MoE (seuls 3B actifs). 64K fonctionne mais avec une grave régression de vitesse (voir B5.2 note ⁶) |
+| **🏆 Vision / ctx long** | qwen3.5:9b | 31,7 | **64K** | 100 % | Multimodal, mise à l'échelle du contexte la plus résiliente (−13 % à 32K, −25 % à 64K) |
+| **Rapide + léger** | phi4-mini | 86,1 | **64K** | 93 % | Modèle le plus rapide passant les contrôles de qualité de base ; seulement 2,5 GiB de VRAM |
+| **Raisonnement** | deepseek-r1:14b | 28,7 | **32K** | 100 % | Score de qualité parfait ; chaîne de pensée |
+| **Critique en vitesse** | llama3.2:3b | 102,2 | **64K** | 93 % | Le plus rapide testé ; suffisant pour des tâches simples |
+| **Génération d'images** | FLUX.2-klein-9B | 67 s @512² | — | ★ préféré | 4 étapes, encodeur Qwen3-8B ; meilleur résultat visuel lors des tests comparatifs (B9) |
+
+> **Gen tok/s** = médiane de la phase 2 en contexte 4K quand disponible (B3) ; gemma4-26b-q3 issue de la comparaison Ollama du §4.9 (hors phase 2) ; exécution unique de la phase 1 pour deepseek-r1:14b (B3). **Ctx rempli** = plafond vérifié avec un remplissage de 80 % de vrais tokens (§4.5, B5.3). Plafond pratique du MoE à 32K — 64K a atteint 22,9 tok/s initialement mais seulement 0,7 tok/s au retest après une longue durée de fonctionnement (probablement une fragmentation UMA, voir B5.2 note ⁶). 64K vérifié pour phi4-mini via le benchmark étendu (§4.5 : 20,3 tok/s). 64K vérifié pour llama3.2:3b via le balayage complet (B5.2 : 23,3 tok/s). **Qualité** = 5 tâches × 3 exécutions, 32 modèles (B4). qwen3.5:9b −25 % d'après l'analyse de dégradation du contexte de B5.1.
+
+> **Pourquoi le MoE gagne probablement sur ce matériel (hypothèse) :** la BC-250 n'a pas de cœurs tensoriels ni d'accélérateurs matriciels — tout le calcul passe par les ALU scalaires de 24 CU de shaders. Un MoE 35B avec 3B de paramètres actifs effectue moins de multiplications par token qu'un modèle dense 14B, malgré une plus grande quantité de connaissances stockées. Résultat : 37,5 tok/s (MoE 35B) contre 26,8 tok/s (dense 14B) avec 93 % contre 100 % de qualité. Cependant, cette comparaison confond l'architecture (MoE vs dense), la famille de modèle (Qwen3.5 vs Qwen3) et la quantification (IQ2_M vs Q4_K_M). Un test isolé exigerait des modèles MoE et denses de même famille et même quantification — aucun n'était disponible au moment des tests.
+
+---
+
+# `PARTIE V` — Référence
+
+## 9. Structure du dépôt
+
+<details>
+<summary>▸ Arborescence complète</summary>
+
+```
+bc250/
+├── README.md                       ← you are here
+├── netscan/                        → /opt/netscan/
+│   ├── queue-runner.py             # v7 — continuous loop + Signal chat (330 jobs)
+│   ├── career-scan.py              # Two-phase career scanner
+│   ├── career-think.py             # Per-company career analysis
+│   ├── salary-tracker.py           # Salary intelligence
+│   ├── company-intel.py            # Company deep-dive
+│   ├── company-think.py            # Per-entity company analysis
+│   ├── patent-watch.py             # Patent monitor
+│   ├── event-scout.py              # Event tracker
+│   ├── city-watch.py               # SkyscraperCity local construction monitor
+│   ├── leak-monitor.py             # CTI: 11 OSINT sources + Ahmia dark web
+│   ├── ha-journal.py               # Home Assistant journal
+│   ├── ha-correlate.py             # HA cross-sensor correlation
+│   ├── ha-observe.py               # Quick HA queries
+│   ├── csi-sensor-watch.py         # CSI camera sensor patent/news
+│   ├── csi-think.py                # CSI camera domain analysis
+│   ├── radio-scan.py               # Radio hobbyist forum tracker
+│   ├── market-think.py             # Market sector analysis
+│   ├── life-think.py               # Cross-domain life advisor
+│   ├── system-think.py             # GPU/security/health system intelligence
+│   ├── career-digest.py            # Weekly career digest → Signal (Sunday)
+│   ├── daily-summary.py            # End-of-cycle Signal summary
+│   ├── frost-guard.py              # Frost/freeze risk alerter
+│   ├── repo-think.py               # LLM analysis of repo changes
+│   ├── academic-watch.py           # Academic publication monitor
+│   ├── news-watch.py               # Tech news aggregation + RSS feeds
+│   ├── book-watch.py               # Book/publication tracker
+│   ├── weather-watch.py            # Weather forecast + HA sensor correlation
+│   ├── car-tracker.py              # GPS car tracker (SinoTrack API, trip/stop detection)
+│   ├── bc250-extended-health.py    # System health assessment (services, data freshness, LLM quality)
+│   ├── llm_sanitize.py             # LLM output sanitizer (thinking tags, JSON repair)
+│   ├── generate-html.py            # Dashboard builder (6900+ lines, 29 main + 101 host pages)
+│   ├── gpu-monitor.py              # GPU data collector
+│   ├── idle-think.sh               # Research brain (8 task types)
+│   ├── repo-watch.sh               # Upstream repo monitor
+│   ├── lore-digest.sh              # Mailing list digests (8 feeds)
+│   ├── bc250-health-check.sh       # Quick health check (systemd timer, triggers extended health)
+│   ├── gpu-monitor.sh              # Per-minute GPU sampler
+│   ├── scan.sh / enumerate.sh      # Network scanning
+│   ├── vulnscan.sh                 # Weekly vulnerability scan
+│   ├── presence.sh                 # Phone presence detection
+│   ├── syslog.sh                   # System health logger
+│   ├── watchdog.py                 # Network security checker
+│   ├── report.sh                   # Morning report rebuild
+│   ├── profile.json                # Public interests + Signal config
+│   ├── profile-private.json        # Career context (gitignored)
+│   ├── watchlist.json              # Auto-evolving interest tracker
+│   ├── digest-feeds.json           # Feed URLs (8 mailing lists)
+│   ├── repo-feeds.json             # Repository endpoints
+│   └── sensor-watchlist.json       # CSI sensor tracking list
+├── systemd/                        # Units legacy pre-v10 (ver systemd/README.md)
+│   ├── README.md                   # Los services v10 los genera install.sh
+│   ├── queue-runner-nightly.service # Nightly batch trigger
+│   ├── queue-runner-nightly.timer
+│   ├── signal-cli.service          # Standalone JSON-RPC daemon
+│   ├── bc250-health.service        # Health check timer
+│   ├── bc250-health.timer
+│   ├── ollama.service
+│   ├── ollama-watchdog.service     # Ollama restart watchdog
+│   ├── ollama-watchdog.timer
+│   ├── ollama-proxy.service        # LAN proxy for Ollama API
+│   └── ollama.service.d/
+│       └── override.conf           # Vulkan + memory settings
+└── scripts/
+    └── ollama-proxy.py             # Reverse proxy (injects think:false for qwen3)
+```
+
+</details>
+
+### Déploiement
+
+| Local | → bc250 |
+|-------|---------|
+| `netscan/*` | `/opt/netscan/` |
+
+> Les services systemd/OpenRC (`queue-runner.service`, `llama-swap.service`,
+> `/etc/init.d/queue-runner`) sont **générés par `install.sh`** directement sur le système.
+> Ils ne sont pas copiés depuis `systemd/` — voir `systemd/README.md`.
+
+```bash
+# Typical deploy workflow
+scp netscan/queue-runner.py bc250:/tmp/
+ssh bc250 'sudo cp /tmp/queue-runner.py /opt/netscan/ && sudo systemctl restart queue-runner'
+```
+
+---
+
+## 10. Dépannage
+
+<details>
+<summary><b>▸ Une initialisation ROCm apparaît dans les journaux d'Ollama</b></summary>
+
+Sur ce déploiement, Ollama a tenté un chemin ROCm au démarrage, a échoué sur GFX1013 et a poursuivi avec Vulkan. Aucune action n'est nécessaire sauf si le comportement au démarrage change sur une pile logicielle plus récente.
+
+</details>
+
+<details>
+<summary><b>▸ Seulement 7,9 GiB de mémoire GPU au lieu de 16 GiB</b></summary>
+
+Le réglage du GTT n'a pas été appliqué. Vérifiez : `cat /sys/module/ttm/parameters/pages_limit` (devrait être 4194304). Voir §3.3.
+
+</details>
+
+<details>
+<summary><b>▸ Un modèle 14B se charge mais l'inférence renvoie HTTP 500</b></summary>
+
+Goulot d'étranglement sur `pages_limit` de TTM. Correctif : `echo 4194304 | sudo tee /sys/module/ttm/parameters/pages_limit` (voir §3.3).
+
+</details>
+
+<details>
+<summary><b>▸ Le modèle se charge sur le CPU au lieu du GPU</b></summary>
+
+Vérifiez `OLLAMA_VULKAN=1` : `sudo systemctl show ollama | grep Environment`
+
+</details>
+
+<details>
+<summary><b>▸ Tués par OOM liés à la fenêtre de contexte (le plus gros piège sur 16 Go)</b></summary>
+
+Ollama alloue le cache KV en fonction de `num_ctx`. Beaucoup de modèles ont un contexte par défaut de 32K–40K, ce qui, sur un modèle 14B Q4_K, signifie 14–16 Go *rien que pour le modèle* — ne laissant rien pour l'OS.
+
+**Symptômes :** Ollama ou queue-runner se fait tuer par l'OOM, le journal d'Ollama montre des erreurs 500, `dmesg` montre `oom-kill`.
+
+**Cause racine :** le Qwen3 14B abliterated déclare `num_ctx 40960` → 16 Go de mémoire totale pour le modèle.
+
+**Correctif :** créez un modèle personnalisé avec le contexte intégré :
+```bash
+cat > /tmp/Modelfile.16k << 'EOF'
+FROM huihui_ai/qwen3-abliterated:14b
+PARAMETER num_ctx 16384
+EOF
+ollama create qwen3-14b-16k -f /tmp/Modelfile.16k
+```
+
+Cela fait passer la mémoire de ~16 Go à ~11,1 Go. Sinon, définissez `OLLAMA_CONTEXT_LENGTH=65536` dans l'override systemd (voir §3.4) — c'est le mécanisme de production utilisé depuis la v7.
+
+</details>
+
+<details>
+<summary><b>▸ signal-cli ne répond pas sur le port 8080</b></summary>
+
+Vérifiez le service : `systemctl status signal-cli`. S'il a planté, redémarrez : `sudo systemctl restart signal-cli`. Vérifiez le JSON-RPC :
+```bash
+curl -s http://127.0.0.1:8080/api/v1/rpc \
+  -d '{"jsonrpc":"2.0","method":"listAccounts","id":"1"}'
+```
+
+</details>
+
+<details>
+<summary><b>▸ zram en concurrence avec le modèle pour la RAM physique</b></summary>
+
+Fedora active par défaut ~8 Go de zram. zram compresse les pages mais les stocke dans la RAM *physique* — en concurrence directe avec le modèle. Sur les systèmes de 16 Go faisant tourner de grands modèles, désactivez ou limitez zram et utilisez plutôt un swap fichier sur NVMe :
+```bash
+sudo mkdir -p /etc/systemd/zram-generator.conf.d
+echo -e '[zram0]\nzram-size = 2048' | sudo tee /etc/systemd/zram-generator.conf.d/small.conf
+```
+
+</details>
+
+<details>
+<summary><b>▸ Les scripts cron Python ne produisent aucune sortie</b></summary>
+
+Stdout est entièrement mis en tampon sous cron (pas de TTY). Ajoutez au début du script :
+```python
+sys.stdout.reconfigure(line_buffering=True)
+sys.stderr.reconfigure(line_buffering=True)
+```
+
+</details>
+
+<details>
+<summary><b>▸ Envoi Signal depuis signal-cli</b></summary>
+
+API JSON-RPC de Signal à `http://127.0.0.1:8080/api/v1/rpc` :
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/rpc \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","method":"send","params":{
+    "account":"+<BOT>","recipient":["+<YOU>"],
+    "message":"test"
+  },"id":"1"}'
+```
+
+</details>
+
+---
+
+## 11. Limitations connues
+
+| Problème | Impact |
+|-------|--------|
+| VRAM partagée | Dans cette installation, la génération d'images exige d'arrêter Ollama (un seul pool UMA de 16 Go). Bot hors ligne ~1 min (FLUX.2-klein-4B) ou ~2 min (FLUX.2-klein-9B). |
+| Limite de contexte du MoE | Avec le KV Q4_0, le Qwen3.5 MoE 35B-A3B alloue **64K** de contexte (c'était 256K sur Ollama 0.18, régressé après la mise à niveau 0.20). Le plafond pratique en contexte rempli est **32K** (28,5 tok/s, stable). Le contexte rempli de 64K a montré 22,9 tok/s initialement mais seulement 0,7 tok/s au retest après une longue durée de fonctionnement — peut-être une fragmentation UMA (B5.2). |
+| Latence Signal | Les messages font la file pendant l'exécution des tâches (tâche typique de 2–15 min). Le chat est vérifié entre chaque tâche. |
+| sd-cli se bloque sur GFX1013 | Bug de nettoyage Vulkan → contournement par surveillance + kill. |
+| Latence à froid | 30–60 s après un redémarrage d'Ollama (chargement du modèle). |
+| Fuite de réflexion en chinois | Qwen3 produit parfois un raisonnement en chinois. Cosmétique. |
+| OOM de FLUX.2-klein-9B à 8 étapes | À 8 étapes (au lieu des 4 par défaut), le modèle 9B échoue — le graphe de calcul dépasse probablement la VRAM. La variante 4B gère 8 étapes sans problème. |
+| Le débit de prefill se dégrade avec le contexte (modèles denses) | qwen3:14b a montré 128 tok/s à 1,3K → 70 tok/s à 10K tokens. Le MoE principal tenait ~127 tok/s sur toutes les tailles d'invite lors des tests. |
+| La vitesse de gen se dégrade avec le remplissage du contexte (modèles denses) | qwen3:14b a montré 27 tok/s à vide → 13 tok/s à 30K tokens. Le MoE se dégrade aussi, mais moins fortement : 35,6 tok/s à 4K rempli → 28,5 tok/s à 32K rempli (−35 %). |
+| Décodage spéculatif pas encore disponible | Ollama 0.18 n'a pas de `--draft-model`. Le chargement de deux modèles évince le modèle brouillon. Cela peut changer dans de futures versions d'Ollama. |
+| TTS actuellement non praticable | Le TTS sur CPU (Piper, Coqui) est en concurrence avec le GPU pour le même pool UMA de 16 Go. Aucune voie TTS accélérée par Vulkan réellement praticable n'a été identifiée pour ce déploiement au début de 2026. |
+
+---
+
+## 12. Versions logicielles
+
+Versions figées en mars 2026. Tous les composants compilés/installés sur Fedora 43.
+
+| Composant | Version | Notes |
+|-----------|---------|-------|
+| **OS** | Fedora 43, noyau 6.18.9 | Headless, gouverneur `performance` |
+| **Ollama** | 0.18.0 | Backend Vulkan, `OLLAMA_FLASH_ATTENTION=1` |
+| **Mesa / RADV** | 25.3.4 | Vulkan 1.4.328, `RADV GFX1013` |
+| **stable-diffusion.cpp** | master-504 (`636d3cb`) | Compilé avec `-DSD_VULKAN=ON`. Ramené depuis master-525 à cause d'une régression de nommage des tenseurs FLUX.2-klein. |
+| **whisper.cpp** | v1.8.3-198 (`30c5194c`) | Compilé avec Vulkan, modèle large-v3-turbo |
+| **signal-cli** | 0.13.24 | Binaire natif, JSON-RPC sur :8080 |
+| **Qwen3.5-35B-A3B** | IQ2_M (GGUF, ~11 Go) | Modèle MoE principal, via [unsloth](https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF) |
+| **qwen3.5:9b** | Q4_K_M (GGUF, 6,1 Go) | Modèle vision + contexte long |
+| **FLUX.2-klein-9B** | Q4_0 (GGUF, 5,3 Go) | Génération d'images, via [leejet](https://huggingface.co/leejet/FLUX.2-klein-9B-GGUF) |
+| **ggml-large-v3-turbo** | 1,6 Go | Modèle Whisper pour la transcription audio |
+| **ESRGAN** | RealESRGAN_x4plus (64 Mo) | Agrandissement d'image 4× |
+| **Python** | 3.13 | queue-runner, scripts netscan |
+
+---
+
+## 13. Références
+
+### Matériel & pilotes
+
+| Ressource | URL |
+|----------|-----|
+| Documentation communautaire AMD BC-250 (BIOS, installation) | https://elektricm.github.io/amd-bc250-docs/ |
+| Table des processeurs LLVM AMDGPU (GFX1013) | https://llvm.org/docs/AMDGPUUsage.html#processors |
+| Pilote Vulkan Mesa RADV | https://docs.mesa3d.org/drivers/radv.html |
+| Gestionnaire de mémoire TTM de Linux | https://docs.kernel.org/gpu/drm-mm.html |
+
+### Inférence LLM
+
+| Ressource | URL |
+|----------|-----|
+| Ollama — runtime LLM local | https://github.com/ollama/ollama |
+| Famille de modèles Qwen3.5 (Alibaba) | https://huggingface.co/Qwen |
+| Qwen3.5-35B-A3B GGUF (unsloth) | https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF |
+| Qwen3.5-9B (Ollama) | https://ollama.com/library/qwen3.5 |
+| llama.cpp (fork TurboQuant) | https://github.com/TheTom/llama-cpp-turboquant |
+
+### Génération d'images & de vidéos
+
+| Ressource | URL |
+|----------|-----|
+| stable-diffusion.cpp (Vulkan) | https://github.com/leejet/stable-diffusion.cpp |
+| FLUX.2-klein-9B GGUF | https://huggingface.co/leejet/FLUX.2-klein-9B-GGUF |
+| FLUX.2-klein-4B GGUF | https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF |
+| FLUX.1-Kontext-dev (édition d'image) | https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev |
+| Chroma (flash distillé) | https://huggingface.co/leejet/Chroma-GGUF |
+| WAN 2.1 T2V 1.3B (génération de vidéo) | https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B |
+| Real-ESRGAN (agrandissement d'image) | https://github.com/xinntao/Real-ESRGAN |
+
+### Audio & parole
+
+| Ressource | URL |
+|----------|-----|
+| whisper.cpp (STT Vulkan) | https://github.com/ggml-org/whisper.cpp |
+| Modèles Whisper GGML (large-v3-turbo) | https://huggingface.co/ggerganov/whisper.cpp |
+
+### Messagerie & intégration
+
+| Ressource | URL |
+|----------|-----|
+| signal-cli (CLI du messager Signal) | https://github.com/AsamK/signal-cli |
+| Signal Protocol | https://signal.org/docs/ |
+
+---
+
+## Annexe A — Archive OpenClaw
+
+<details>
+<summary><b>▸ Historique : configuration de la passerelle OpenClaw (remplacée en v7)</b></summary>
+
+OpenClaw v2026.2.26 a été utilisé comme passerelle Signal ↔ Ollama depuis le début du projet jusqu'à queue-runner v6. C'était un démon Node.js qui gérait signal-cli comme processus enfant, routait les messages vers le LLM et fournissait un framework d'agent avec dispatch d'outils.
+
+**Pourquoi il a été remplacé :**
+- ~700 Mo de RSS sur un système de 16 Go (4,4 % de la RAM totale)
+- 15+ secondes de surcoût par tour d'agent (injection de l'invite système, résolution des outils)
+- Des chaînes de repli peu fiables provoquaient des cascades d'expiration « fetch failed »
+- Impossible d'exécuter des scripts en sous-processus direct — tout passait par l'agent LLM
+- Les enfants de signal-cli survivaient aux tués OOM de la passerelle, tenant le port 8080 comme orphelins
+- Invite système de 9,6K impossible à réduire sous ~4K sans casser les outils
+
+**Ce qui l'a remplacé :** voir §5 pour l'architecture actuelle.
+
+### A.1 Installation (historique)
+
+```bash
+sudo dnf install -y nodejs npm
+sudo npm install -g openclaw@latest
+
+openclaw onboard \
+  --non-interactive --accept-risk --auth-choice skip \
+  --install-daemon --skip-channels --skip-skills --skip-ui --skip-health \
+  --daemon-runtime node --gateway-bind loopback
+```
+
+### A.2 Configuration des modèles (historique)
+
+`~/.openclaw/openclaw.json` :
+
+```json
+{
+  "models": {
+    "providers": {
+      "ollama": {
+        "baseUrl": "http://127.0.0.1:11434",
+        "apiKey": "ollama-local",
+        "api": "ollama",
+        "models": [{
+          "id": "qwen3-14b-16k",
+          "name": "Qwen 3 14B (16K ctx)",
+          "contextWindow": 16384,
+          "maxTokens": 8192,
+          "reasoning": true
+        }]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "ollama/qwen3-14b-16k",
+        "fallbacks": ["ollama/huihui_ai/qwen3-abliterated:14b", "ollama/mistral-nemo:12b"]
+      },
+      "thinkingDefault": "high",
+      "timeoutSeconds": 1800
+    }
+  }
+}
+```
+
+### A.3 Optimisation des outils (historique)
+
+```json
+{
+  "tools": {
+    "profile": "coding",
+    "alsoAllow": ["message", "group:messaging"],
+    "deny": ["browser", "canvas", "nodes", "cron", "gateway"]
+  },
+  "skills": { "allowBundled": [] }
+}
+```
+
+### A.4 Identité de l'agent (historique)
+
+La personnalité vivait dans des fichiers markdown de l'espace de travail (`~/.openclaw/workspace/`) :
+
+| Fichier | Objectif | Taille |
+|------|---------|:----:|
+| `SOUL.md` | Personnalité centrale | 1,0 Ko |
+| `IDENTITY.md` | Nom/emoji | 550 o |
+| `USER.md` | Informations sur l'humain | 1,7 Ko |
+| `TOOLS.md` | Commandes des outils | 2,1 Ko |
+| `AGENTS.md` | Règles d'ancrage | 1,4 Ko |
+| `WORKFLOW_AUTO.md` | Règles de contournement du cron | 730 o |
+
+### A.5 Canal Signal (historique)
+
+```json
+{
+  "channels": {
+    "signal": {
+      "enabled": true,
+      "account": "+<BOT_PHONE>",
+      "cliPath": "/usr/local/bin/signal-cli",
+      "dmPolicy": "pairing",
+      "allowFrom": ["+<YOUR_PHONE>"],
+      "sendReadReceipts": true,
+      "textChunkLimit": 4000
+    }
+  }
+}
+```
+
+### A.6 Gestion des services (historique)
+
+```bash
+systemctl --user status openclaw-gateway   # status
+openclaw logs --follow                     # live logs
+openclaw doctor                            # diagnostics
+openclaw channels status --probe           # signal health
+```
+
+Le service de passerelle (`openclaw-gateway.service`) tournait comme unité systemd au niveau utilisateur. Il a été désactivé et masqué :
+
+```bash
+systemctl --user disable --now openclaw-gateway
+systemctl --user mask openclaw-gateway
+```
+
+</details>
+
+---
+
+<div align="center">
+
+**Artur Andrzejczak** · andrzejczak.artur@gmail.com · Mars 2026
+
+Développement assisté par Claude Opus 4.6.
+
+Code : [AGPL-3.0](LICENSE) · Docs : [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+</div>
