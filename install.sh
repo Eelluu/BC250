@@ -647,21 +647,65 @@ env_key_set() {
 # Create the signal-cli daemon service when Signal is selected and the binary is
 # present. The account must be linked first (signal-cli link + QR); the service
 # is enabled but not force-started, so a not-yet-linked account is not a crash loop.
+# Download an official signal-cli release when the distro has no package.
+# The Linux-native build is a GraalVM binary (glibc): Arch/Fedora. Alpine is
+# musl, so there we use the package or the plain tar + JRE.
+install_signal_cli_release() {
+    local kind="$1" ver asset url tmp
+    ver=$(curl -fsSL https://api.github.com/repos/AsamK/signal-cli/releases/latest 2>/dev/null \
+          | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -n 1)
+    [[ -n "$ver" ]] || return 1
+    if [[ "$kind" == "native" ]]; then
+        asset="signal-cli-${ver}-Linux-native.tar.gz"
+    else
+        asset="signal-cli-${ver}.tar.gz"
+    fi
+    url="https://github.com/AsamK/signal-cli/releases/download/v${ver}/${asset}"
+    tmp=$(mktemp -d)
+    log_info "Downloading ${asset}..."
+    if ! curl -fL --retry 3 -o "${tmp}/signal-cli.tar.gz" "$url"; then
+        rm -rf "$tmp"; return 1
+    fi
+    mkdir -p /opt/signal-cli
+    if ! tar -xzf "${tmp}/signal-cli.tar.gz" -C /opt/signal-cli --strip-components=1; then
+        rm -rf "$tmp"; return 1
+    fi
+    ln -sf /opt/signal-cli/bin/signal-cli /usr/local/bin/signal-cli
+    rm -rf "$tmp"
+    command -v signal-cli >/dev/null 2>&1
+}
+
 ensure_signal_cli() {
     command -v signal-cli >/dev/null 2>&1 && return 0
-    log_info "Signal selected: installing signal-cli and a JRE..."
+    log_info "Signal selected: installing signal-cli..."
+
     if is_alpine; then
-        apk add --no-cache openjdk25-jre-headless signal-cli >/dev/null 2>&1 || true
+        # Edge/community has a current signal-cli; stable may not.
+        apk add --no-cache signal-cli openjdk25-jre-headless >/dev/null 2>&1 || true
+        if ! command -v signal-cli >/dev/null 2>&1; then
+            apk add --no-cache openjdk25-jre-headless >/dev/null 2>&1 || true
+            install_signal_cli_release java >/dev/null 2>&1 || true
+        fi
     elif is_arch; then
-        pacman -S --needed --noconfirm jre-openjdk >/dev/null 2>&1 || true
         if command -v yay >/dev/null 2>&1; then
             yay -S --needed --noconfirm signal-cli >/dev/null 2>&1 || true
         elif command -v paru >/dev/null 2>&1; then
             paru -S --needed --noconfirm signal-cli >/dev/null 2>&1 || true
         fi
+        if ! command -v signal-cli >/dev/null 2>&1; then
+            if ! install_signal_cli_release native >/dev/null 2>&1; then
+                pacman -S --needed --noconfirm jre-openjdk >/dev/null 2>&1 || true
+                install_signal_cli_release java >/dev/null 2>&1 || true
+            fi
+        fi
     elif is_fedora; then
-        dnf install -y java-25-openjdk-headless signal-cli >/dev/null 2>&1 || true
+        # signal-cli is not in the Fedora repos: use the official native build.
+        if ! install_signal_cli_release native >/dev/null 2>&1; then
+            dnf install -y java-25-openjdk-headless >/dev/null 2>&1 || true
+            install_signal_cli_release java >/dev/null 2>&1 || true
+        fi
     fi
+
     command -v signal-cli >/dev/null 2>&1
 }
 
