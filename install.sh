@@ -242,6 +242,24 @@ select_llama_fork() {
     done
 }
 
+# llama-swap's Makefile packs its sources with `tar --null`, which BusyBox tar
+# does not understand ("unrecognized option: null" + "short read"). Alpine ships
+# BusyBox tar by default; install GNU tar so /usr/bin/tar wins over /bin/tar.
+ensure_gnu_tar() {
+    if tar --version 2>/dev/null | grep -qi 'GNU tar'; then
+        return 0
+    fi
+    if is_alpine; then
+        log_info "Installing GNU tar (llama-swap's Makefile needs --null)..."
+        apk add --no-cache tar >/dev/null 2>&1 || true
+    fi
+    if tar --version 2>/dev/null | grep -qi 'GNU tar'; then
+        return 0
+    fi
+    log_warn "GNU tar not found; llama-swap's source archive step may fail."
+    return 1
+}
+
 # Locate the standalone hf CLI (installed by 'curl -LsSf https://hf.co/cli/install.sh | bash'
 # into ~/.local/bin) or the pip-installed huggingface-cli. Prints the first one found.
 find_hf_cli() {
@@ -942,7 +960,7 @@ install_system_packages() {
             echo "https://dl-cdn.alpinelinux.org/alpine/edge/testing" >> /etc/apk/repositories
         apk update
         apk add --no-cache \
-            python3 py3-pip py3-virtualenv py3-pillow curl bash git git-lfs \
+            python3 py3-pip py3-virtualenv py3-pillow curl bash git git-lfs tar \
             build-base cmake vulkan-headers vulkan-loader-dev mesa-vulkan-ati \
             shaderc libwebp-dev spirv-headers \
             go nodejs npm ffmpeg ca-certificates ddgr py3-yaml poppler-utils \
@@ -1204,6 +1222,7 @@ EOF
 
     cd /opt/llama-swap
     log_info "Building llama-swap (Go + Node UI)..."
+    ensure_gnu_tar
     GOTOOLCHAIN=auto make clean all
     # Upstream Makefile now names binaries with arch suffix (e.g. llama-swap-linux-amd64)
     # Create a stable symlink so the OpenRC service and config can reference /opt/llama-swap/build/llama-swap
@@ -2689,6 +2708,7 @@ cmd_update() {
     if [[ -d /opt/llama-swap ]]; then
         cd /opt/llama-swap
         log_info "Updating llama-swap..."
+        ensure_gnu_tar
         git fetch --depth 1 origin
         git reset --hard FETCH_HEAD
         log_info "Rebuilding llama-swap..."
