@@ -1255,7 +1255,8 @@ def _remember_image(obj, path):
 _EDIT_WORDS = (
     "edit", "edita", "editar", "edición", "edicion", "cambia", "cambiar",
     "retoca", "retocar", "modifica", "modificar", "añade", "anade", "añadir",
-    "agrega", "agregar", "quita", "quitar", "ponle", "poner", "hazlo", "hazle",
+    "agrega", "agregar", "quita", "quitar", "ponle", "poner", "pongas",
+    "haz", "hacer", "hazlo", "hazle",
     "make", "change", "add", "remove",
 )
 
