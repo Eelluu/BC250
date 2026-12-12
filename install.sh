@@ -517,11 +517,11 @@ PY
 # llama-swap waits 120 s and then kills a perfectly healthy process.
 add_preonstar_swap_model() {
     local key="$1" dir="$2" ctx="${3:-${PREONSTAR_CTX_DEFAULT}}"
-    local mtp_n="${4:-5}" kv="${5:-q4_0}" prefill="${6:-1024}"
+    local mtp_n="${4:-5}" kv="${5:-q4_0}" prefill="${6:-1024}" vision="${7:-}"
     local cfg="/opt/llama-swap/config.yaml"
     # llama-swap rejects an alias equal to the model ID, so aliases are only
     # extra names. The key itself is already callable.
-    local spec="" alias_list=""
+    local spec="" alias_list="" vision_flag=""
     mkdir -p /opt/llama-swap
     [[ -s "$cfg" ]] || printf 'models:\n' > "$cfg"
     grep -qE '^models:' "$cfg" 2>/dev/null || printf 'models:\n' >> "$cfg"
@@ -540,6 +540,13 @@ add_preonstar_swap_model() {
         log_warn "  ctx ${ctx} is past the MTP ceiling (~150-160K) — it may OOM with MTP on"
     fi
     [[ "$mtp_n" -gt 0 ]] && spec=" --mtp-draft ${mtp_n} --mtp-margin 1.0"
+    if [[ -n "$vision" ]]; then
+        if [[ -f "$vision" ]]; then
+            vision_flag=" --vision ${vision}"
+        else
+            log_warn "  vision projector not found: ${vision} — entry will be text-only"
+        fi
+    fi
 
     # The first PreonStar commit used "Qwen4-35B-A3B-abliterated-BCQ"; keep it
     # (and "qwen4-bcq") as aliases so existing clients do not break. Only for the
@@ -554,12 +561,12 @@ add_preonstar_swap_model() {
     cat >> "$cfg" <<EOF
   ${key}:
 ${alias_line}
-    cmd: ${PREONSTAR_DIR}/p36-server --vulkan -m ${dir} --ctx ${ctx}${spec} -ctk ${kv} -ctv ${kv} --prefill-chunk ${prefill} --host 127.0.0.1 --port \${PORT}
+    cmd: ${PREONSTAR_DIR}/p36-server --vulkan -m ${dir} --ctx ${ctx}${spec} -ctk ${kv} -ctv ${kv} --prefill-chunk ${prefill}${vision_flag} --host 127.0.0.1 --port \${PORT}
     checkEndpoint: /v1/models
     ttl: 600
 
 EOF
-    log_ok "  Added llama-swap model: ${key} (ctx ${ctx}, KV ${kv}, prefill ${prefill}${spec:+, MTP ${mtp_n}})"
+    log_ok "  Added llama-swap model: ${key} (ctx ${ctx}, KV ${kv}, prefill ${prefill}${spec:+, MTP ${mtp_n}}${vision_flag:+, vision})"
 }
 
 install_preonstar() {
@@ -2021,13 +2028,19 @@ PY
             prompt_input "    • Prefill chunk [1024] (512 / 1024 / 2048): " _pprefill
             _pprefill="${_pprefill:-1024}"
             [[ "$_pprefill" =~ ^[0-9]+$ ]] || _pprefill=1024
+            local _pvision=""
+            if [[ -f /opt/llama-models/Qwen4-35B-A3B-mmproj-Q8_0.gguf ]]; then
+                if prompt_yn "    • Attach Qwen4 vision projector? (image input)" n; then
+                    _pvision="/opt/llama-models/Qwen4-35B-A3B-mmproj-Q8_0.gguf"
+                fi
+            fi
 
             if grep -qxF "  ${_palias}:" /opt/llama-swap/config.yaml 2>/dev/null; then
                 log_warn "  '${_palias}' is already in config.yaml - not adding it twice."
                 log_info "  Delete its block there first if you want to replace it."
                 continue
             fi
-            add_preonstar_swap_model "$_palias" "$_pdir" "$_pctx" "$_pmtp" "$_pkv" "$_pprefill"
+            add_preonstar_swap_model "$_palias" "$_pdir" "$_pctx" "$_pmtp" "$_pkv" "$_pprefill" "$_pvision"
             [[ -z "${first_alias:-}" ]] && first_alias="${_palias}"
 
             echo ""
