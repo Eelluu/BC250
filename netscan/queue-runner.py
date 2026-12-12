@@ -1028,7 +1028,18 @@ class DiscordBot(discord.Client):
         pdf_paths = []
         text_contents = []
         TEXT_EXTENSIONS = ('.txt', '.md', '.json', '.py', '.js', '.ts', '.sh', '.bash', '.zsh', '.yaml', '.yml', '.toml', '.cfg', '.conf', '.ini', '.env', '.log', '.csv', '.tsv', '.xml', '.html', '.css', '.rs', '.go', '.c', '.cpp', '.h', '.hpp', '.java', '.rb', '.php', '.sql', '.r', '.lua', '.pl', '.swift', '.kt', '.scala', '.ex', '.exs', '.hs', '.ml', '.vue', '.svelte', '.jsx', '.tsx', '.makefile', '.cmake', '.dockerfile', '.gitignore', '.editorconfig', '.prettierrc', '.eslintrc', '.babelrc', '.lock', '.sum')
-        for att in message.attachments:
+        # Replying to a message with no new attachment (typically the bot's last
+        # edited image) must reuse the referenced image as the reference.
+        source_atts = list(message.attachments)
+        if not source_atts and getattr(message, 'reference', None):
+            try:
+                ref = await message.channel.fetch_message(message.reference.message_id)
+                source_atts = list(ref.attachments)
+                if source_atts:
+                    log(f"  Discord: using {len(source_atts)} attachment(s) from the replied message")
+            except Exception as e:
+                log(f"  Discord: could not fetch replied message: {_exc_summary(e)}")
+        for att in source_atts:
             path = f"/tmp/discord_{att.id}_{att.filename}"
             if att.content_type and att.content_type.startswith('image/'):
                 await att.save(path)
@@ -1214,7 +1225,48 @@ def discord_send_to_channel(channel, text):
             return False
     return True
 
+# Last image sent per conversation, so "edit it again" has a reference even when
+# the user does not attach/reply to the image. A copy is kept because the media
+# pipeline deletes its own output after sending it.
+_LAST_IMAGE_BY_THREAD = {}
+
+
+def _thread_key(obj):
+    channel = getattr(obj, "channel", obj)
+    return str(getattr(channel, "id", channel))
+
+
+def _remember_image(obj, path):
+    if not path or not os.path.isfile(path):
+        return
+    if not str(path).lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        return
+    key = _thread_key(obj)
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", key)
+    dst = f"/tmp/last-image-{safe}.png"
+    try:
+        if os.path.abspath(path) != os.path.abspath(dst):
+            shutil.copy2(path, dst)
+        _LAST_IMAGE_BY_THREAD[key] = dst
+    except Exception as e:
+        log(f"  image memory: {_exc_summary(e)}")
+
+
+_EDIT_WORDS = (
+    "edit", "edita", "editar", "edición", "edicion", "cambia", "cambiar",
+    "retoca", "retocar", "modifica", "modificar", "añade", "anade", "añadir",
+    "agrega", "agregar", "quita", "quitar", "ponle", "poner", "hazlo", "hazle",
+    "make", "change", "add", "remove",
+)
+
+
+def _looks_like_edit(text):
+    low = (text or "").lower()
+    return any(word in low for word in _EDIT_WORDS)
+
+
 def discord_send_attachment(msg_obj, text, path):
+    _remember_image(msg_obj, path)
     if SignalMessage is not None and isinstance(msg_obj, SignalMessage) and _signal_backend:
         return _signal_backend.send(msg_obj.channel.chat_id, text, [path])
     if not _discord_bot: return False
@@ -1228,6 +1280,7 @@ def discord_send_attachment(msg_obj, text, path):
 
 def discord_send_file_to_channel(channel, text, path):
     """Send a file to a specific channel/thread (Discord or Signal)."""
+    _remember_image(channel, path)
     if SignalChannel is not None and isinstance(channel, SignalChannel) and _signal_backend:
         return _signal_backend.send(channel.chat_id, text, [path])
     if not _discord_bot: return False
@@ -1927,7 +1980,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
             "EXEC COMMANDS (use 'EXEC: <cmd>'):\n"
             "  MEDIA: generate-image <prompt>, edit-image <instruction>, upscale-image, generate-video <prompt> (attach an image for image-to-video)\n"
             "    TRANSPARENT background (PNG with alpha): use generate-image with this exact format — 'This is an RGBA image with transparency. <description>. The image has alpha channel and the background is transparent.'\n"
-            "    MANDATORY ROUTING: if the user ATTACHES an image and asks to change it, retouch it, add text or anything else to it, ALWAYS use `edit-image <instruction>`. The pipeline DOES edit pixels: do not say you cannot. It takes several minutes; warn about it but do not avoid it for that reason.\n"
+            "    MANDATORY ROUTING: you DO have an image editor. If the user ATTACHES an image, REPLIES to an image, or refers to an image already sent in this thread and asks to change it, retouch it, add/remove objects or text, ALWAYS emit `EXEC: edit-image <instruction>`. NEVER answer that you cannot edit images: the pipeline edits pixels and reuses the last image as reference when no new file is attached. It takes several minutes; warn about it but do not avoid it for that reason.\n"
             "    If NO image is attached and the user asks for a new one, use `generate-image <prompt>`. Text inside the image (posters, signs): also `edit-image` or `generate-image`, with the text in quotes in the prompt.\n"
             "    PROTOCOL: the ONLY valid format is `EXEC: <cmd>` on its own line. NEVER emit JSON tool calls in other formats ({\"action\": ..., \"action_input\": ..., \"dalle.*\", \"thought\": ...}): they do not exist here and are not executed.\n"
             "  FILES: ls [path], cat <file> (only inside /opt/netscan and /tmp), python3 /opt/netscan/..., bash /opt/netscan/...\n"
@@ -3360,7 +3413,7 @@ def _handle_tool_help(cmd):
         "propose-script": 'EXEC: propose-script "summary" "why needed" <python_code> — Propose a new script for approval. The owner approves/rejects via Discord buttons. Use when you notice repeated patterns (3+ times).',
         "tool-help": "EXEC: tool-help <tool_name> — Show full syntax and examples for any tool. Example: tool-help save-memory",
         "generate-image": "EXEC: generate-image <prompt> — Generate an image (Qwen-Image 2.1, HiDream-O1 or FLUX). Example: generate-image a red lobster on a beach. For a TRANSPARENT PNG, use: 'This is an RGBA image with transparency. <desc>. The image has alpha channel and the background is transparent.'",
-        "edit-image": "EXEC: edit-image <instruction> — Edit the attached reference image (Qwen-Image 2.1, HiDream-O1 or Kontext). Requires an image attachment. Be explicit about what to preserve: 'keep the face and identity unchanged, change the background to a Tokyo skyline'. Example: edit-image make the sky purple",
+        "edit-image": "EXEC: edit-image <instruction> - Edit an image (Qwen-Image 2.1, HiDream-O1 or Kontext). Uses the attached image, the image in the replied message, or the last image generated/edited in this thread; no new attachment is required to edit it again. Be explicit about what to preserve: 'keep the face and identity unchanged, add Christmas presents inside the open trunk'. Example: edit-image make the sky purple",
         "upscale-image": "EXEC: upscale-image — Upscale the attached image 4x with ESRGAN. Requires an image attachment.",
         "generate-video": "EXEC: generate-video <prompt> — Generate a video with WAN 2.2 (~30-40 min). Attach an image to animate it (image-to-video). Example: generate-video waves crashing on shore",
         "web_search": 'EXEC: python3 /opt/netscan/web_search.py "<query>" — Web search through the local SearXNG (ddgr fallback). Returns numbered results with title, URL and snippet. Use this for any web lookup. Example: python3 /opt/netscan/web_search.py "linux 6.12 release date"',
@@ -3436,6 +3489,15 @@ def process_discord_chat(tag=None):
                     run_research_from_discord(arg, thread_channel)
             continue
         att_path = msg['attachments'][0] if msg['attachments'] else None
+        fallback_ref = False
+        if att_path is None and _looks_like_edit(msg.get('text', '')):
+            last_img = _LAST_IMAGE_BY_THREAD.get(str(msg.get('thread_id')))
+            if last_img and os.path.isfile(last_img):
+                att_path = last_img
+                fallback_ref = True
+                discord_send_to_channel(
+                    thread_channel,
+                    "🦞 Usando la última imagen de este hilo como referencia.")
         audio_paths = msg.get('audio_paths', [])
         pdf_paths = msg.get('pdf_paths', [])
         with DiscordTyping(thread_channel):
@@ -3461,16 +3523,18 @@ def process_discord_chat(tag=None):
                 else:
                     discord_send_to_channel(thread_channel, "🎤 Could not transcribe audio. Is whisper.cpp installed?")
                     continue
-            if att_path and msg['text'] and not any(kw in msg['text'].lower() for kw in ("edit", "change", "make", "draw", "video")):
+            if att_path and msg['text'] and not _looks_like_edit(msg['text']):
                 res = analyze_image_with_vision(att_path, msg['text'])
                 if res:
                     discord_send_to_channel(thread_channel, f"👁️ {res}")
-                    _remove_tmp_files([att_path])
+                    if att_path and not fallback_ref:
+                        _remove_tmp_files([att_path])
                     continue
             # Research mode: autonomous multi-step research
             if is_research_intent(msg['text']):
                 run_research_from_discord(msg['text'], thread_channel)
-                _remove_tmp_files([att_path])
+                if att_path and not fallback_ref:
+                    _remove_tmp_files([att_path])
                 continue
             # Main chat path: stream the answer into a live-updated message.
             streamer = _new_streamer(thread_channel)
@@ -3479,7 +3543,8 @@ def process_discord_chat(tag=None):
             # don't send it a second time; otherwise do the usual send.
             if streamer is None or not streamer.delivered:
                 discord_send_to_channel(thread_channel, reply)
-            _remove_tmp_files([att_path])
+            if att_path and not fallback_ref:
+                _remove_tmp_files([att_path])
     return count
 
 
