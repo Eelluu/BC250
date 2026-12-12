@@ -133,18 +133,22 @@ lädt 130K; der Wechsel kostet ein Neuladen, keine Kopie. Dasselbe geht mit llam
 
 ## 6. RAM-Verbrauch
 
-Der Speicher wird von CPU und GPU geteilt. Im Leerlauf, **ohne geladenes Modell**. Diese Werte
-sind Schätzungen aus dem Prozess-Footprint und **warten auf eine echte Leerlaufmessung auf dem
-BC-250**; sie werden ersetzt, sobald die Platine verfügbar ist:
+Der Speicher wird von CPU und GPU geteilt. **Gemessen auf dem BC-250 (2026-12-12)** ohne
+geladenes Modell, nur Discord, SearXNG eingeschwungen und einer aktiven SSH-Sitzung:
 
 | Komponente | RAM |
 |---|---:|
-| Alpine-Basis + `sshd` + Netzwerk + OpenRC | 60–120 MB |
-| `queue-runner` (Python + discord.py) | 120–220 MB |
-| `llama-swap`-Proxy (Go) | 25–50 MB |
-| SearXNG-Container + podman/conmon | 160–220 MB |
-| **Basis mit SearXNG, nur Discord** | **~400–550 MB** |
-| `signal-cli` (optional) | +80–150 MB nativ · +250–400 MB JVM |
+| Alpine-Basis + Kernel + `sshd`/Netzwerk/OpenRC | ~270–290 MB (abgeleitet) |
+| `queue-runner` (Python + discord.py) | **~62 MB** |
+| `llama-swap`-Proxy (Go) | **~68 MB** |
+| SearXNG-Container + podman/conmon | **~153 MB** |
+| **Leerlauf mit SearXNG** (`free -m` used) | **~570 MB** |
+| **Leerlauf ohne SearXNG** (Smart-Modus) | **~451 MB** |
+| GPU-GTT im Leerlauf | **12 MB** |
+| `signal-cli` (hier nicht installiert) | +80–150 MB nativ · +250–400 MB JVM (Schätzung) |
+
+`free -m` zeigt ~14,3 GB verfügbar; `used` enthält keinen Page-Cache (Spalte `buff/cache`,
+freigebbar). Ohne SSH-Sitzung ~10–15 MB abziehen.
 
 Das Modell ist der eigentliche Verbraucher: 6,9–12,3 GiB Gewichte plus KV-Cache. Bei 150K mit
 `q4_0`-KV sind das ~0,75 GiB mehr. PreonStars 10,13 GiB PLE-Tabelle ist **dateigestütztes

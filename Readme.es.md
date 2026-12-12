@@ -134,18 +134,22 @@ copia. Lo mismo vale para llama.cpp con dos valores de `-c` sobre el mismo GGUF.
 
 ## 6. Gasto de RAM
 
-La memoria se comparte entre CPU y GPU. En reposo, **sin modelo cargado**. Son estimaciones a
-partir del footprint de los procesos, **pendientes de una medición real en la BC-250**; se
-sustituirán por valores medidos cuando la placa esté disponible:
+La memoria se comparte entre CPU y GPU. **Medido en la BC-250 (2026-12-12)** sin modelo
+cargado, solo Discord, SearXNG ya estabilizado y una sesión SSH conectada:
 
 | Componente | RAM |
 |---|---:|
-| Base Alpine + `sshd` + red + OpenRC | 60–120 MB |
-| `queue-runner` (Python + discord.py) | 120–220 MB |
-| Proxy `llama-swap` (Go) | 25–50 MB |
-| Contenedor SearXNG + podman/conmon | 160–220 MB |
-| **Base con SearXNG, solo Discord** | **~400–550 MB** |
-| `signal-cli` (opcional) | +80–150 MB nativo · +250–400 MB JVM |
+| Base Alpine + kernel + `sshd`/red/OpenRC | ~270–290 MB (derivado) |
+| `queue-runner` (Python + discord.py) | **~62 MB** |
+| Proxy `llama-swap` (Go) | **~68 MB** |
+| Contenedor SearXNG + podman/conmon | **~153 MB** |
+| **Total en reposo con SearXNG** (`free -m` used) | **~570 MB** |
+| **Total en reposo sin SearXNG** (smart) | **~451 MB** |
+| GTT de la GPU en reposo | **12 MB** |
+| `signal-cli` (no instalado aquí) | +80–150 MB nativo · +250–400 MB JVM (estimación) |
+
+`free -m` muestra ~14,3 GB disponibles en ambos casos; `used` no cuenta la page cache (columna
+`buff/cache`, reclamable). Resta ~10–15 MB cuando no hay sesión SSH conectada.
 
 El modelo es el consumidor real: 6,9–12,3 GiB de pesos más la caché KV. A 150K con KV `q4_0`
 son ~0,75 GiB extra. La tabla PLE de PreonStar (10,13 GiB) es **mmap respaldado por fichero**:

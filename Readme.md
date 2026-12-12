@@ -133,18 +133,22 @@ same trick works for llama.cpp with two `-c` values on the same GGUF.
 
 ## 6. RAM budget
 
-Memory is shared by CPU and GPU. Idle, **without a model loaded**. These are estimates from
-process footprints, **pending a real idle measurement on the BC-250**; they will be replaced
-with measured values once the box is available:
+Memory is shared by CPU and GPU. **Measured on the BC-250 (2026-12-12)** with no model
+loaded, Discord only, SearXNG settled and one SSH session connected:
 
 | Component | RAM |
 |---|---:|
-| Alpine base + `sshd` + networking + OpenRC | 60–120 MB |
-| `queue-runner` (Python + discord.py) | 120–220 MB |
-| `llama-swap` proxy (Go) | 25–50 MB |
-| SearXNG container + podman/conmon | 160–220 MB |
-| **Baseline with SearXNG, Discord only** | **~400–550 MB** |
-| `signal-cli` (optional) | +80–150 MB native · +250–400 MB JVM |
+| Alpine base + kernel + `sshd`/network/OpenRC | ~270–290 MB (derived) |
+| `queue-runner` (Python + discord.py) | **~62 MB** |
+| `llama-swap` proxy (Go) | **~68 MB** |
+| SearXNG container + podman/conmon | **~153 MB** |
+| **Total idle with SearXNG** (`free -m` used) | **~570 MB** |
+| **Total idle without SearXNG** (smart mode) | **~451 MB** |
+| GPU GTT in idle | **12 MB** |
+| `signal-cli` (not installed here) | +80–150 MB native · +250–400 MB JVM (estimate) |
+
+`free -m` shows ~14.3 GB available in both cases; `used` excludes page cache (that is the
+`buff/cache` column, reclaimable). Subtract ~10–15 MB when no SSH session is connected.
 
 The model is the real consumer: 6.9–12.3 GiB of weights plus KV cache. At 150K with `q4_0`
 KV that is roughly 0.75 GiB more. PreonStar's 10.13 GiB PLE table is **file-backed mmap**:

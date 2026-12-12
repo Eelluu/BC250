@@ -134,18 +134,22 @@ llama.cpp et deux valeurs de `-c` sur le même GGUF.
 
 ## 6. Consommation RAM
 
-La mémoire est partagée entre CPU et GPU. Au repos, **sans modèle chargé**. Ces valeurs sont
-des estimations issues de l'empreinte des processus, **en attente d'une mesure réelle au repos
-sur le BC-250** ; elles seront remplacées dès que la carte sera disponible :
+La mémoire est partagée entre CPU et GPU. **Mesuré sur le BC-250 (2026-12-12)** sans modèle
+chargé, Discord seul, SearXNG stabilisé et une session SSH ouverte :
 
 | Composant | RAM |
 |---|---:|
-| Base Alpine + `sshd` + réseau + OpenRC | 60–120 Mo |
-| `queue-runner` (Python + discord.py) | 120–220 Mo |
-| Proxy `llama-swap` (Go) | 25–50 Mo |
-| Conteneur SearXNG + podman/conmon | 160–220 Mo |
-| **Base avec SearXNG, Discord seul** | **~400–550 Mo** |
-| `signal-cli` (option) | +80–150 Mo natif · +250–400 Mo JVM |
+| Base Alpine + noyau + `sshd`/réseau/OpenRC | ~270–290 Mo (déduit) |
+| `queue-runner` (Python + discord.py) | **~62 Mo** |
+| Proxy `llama-swap` (Go) | **~68 Mo** |
+| Conteneur SearXNG + podman/conmon | **~153 Mo** |
+| **Repos avec SearXNG** (`free -m` used) | **~570 Mo** |
+| **Repos sans SearXNG** (mode smart) | **~451 Mo** |
+| GTT du GPU au repos | **12 Mo** |
+| `signal-cli` (non installé ici) | +80–150 Mo natif · +250–400 Mo JVM (estimation) |
+
+`free -m` affiche ~14,3 Go disponibles ; `used` n'inclut pas le page cache (colonne
+`buff/cache`, récupérable). Retirer ~10–15 Mo sans session SSH.
 
 Le modèle est le vrai consommateur : 6,9–12,3 Gio de poids plus le cache KV. À 150K avec KV
 `q4_0`, cela fait ~0,75 Gio de plus. La table PLE de PreonStar (10,13 Gio) est un **mmap
