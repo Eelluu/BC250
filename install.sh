@@ -94,6 +94,28 @@ enable_service() {
 
 start_service()   { service_cmd start "$1"; }
 stop_service()    { service_cmd stop "$1"; }
+service_running() {
+    if is_systemd; then
+        systemctl is-active --quiet "$1.service"
+    else
+        rc-service "$1" status >/dev/null 2>&1
+    fi
+}
+# llama-swap reads config.yaml at startup: new/edited models are invisible until
+# it is restarted. OpenRC's state can say "started" while the process is gone, so
+# zap before start there.
+reload_llama_swap() {
+    if service_running llama-swap; then
+        if is_systemd; then
+            systemctl restart llama-swap
+        else
+            rc-service llama-swap zap >/dev/null 2>&1 || true
+            rc-service llama-swap start
+        fi
+    else
+        start_service llama-swap
+    fi
+}
 restart_service() { service_cmd restart "$1"; }
 status_service()  { service_cmd status "$1"; }
 
@@ -444,17 +466,63 @@ print("  llama-swap healthCheckTimeout set to %s s" % timeout)
 PY
 }
 
+# Older PreonStar entries all carried the same legacy aliases
+# ("Qwen4-35B-A3B-abliterated-BCQ", "qwen4-bcq"). Adding a 64K and a 130K entry
+# therefore produced duplicate aliases, which llama-swap rejects or hides. Keep
+# the first occurrence of each alias and drop the rest, in place.
+repair_swap_aliases() {
+    local cfg="/opt/llama-swap/config.yaml"
+    [[ -f "$cfg" ]] || return 0
+    python3 - "$cfg" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+lines = open(path, encoding="utf-8").read().splitlines()
+key_re = re.compile(r"^  ([A-Za-z0-9._-]+):\s*$")
+alias_re = re.compile(r"^(\s*)aliases:\s*\[(.*)\]\s*$")
+seen = set()
+current = None
+removed = 0
+out = []
+for line in lines:
+    m = key_re.match(line)
+    if m:
+        current = m.group(1)
+    a = alias_re.match(line)
+    if a and current:
+        names = [x.strip().strip('"\'') for x in a.group(2).split(",") if x.strip()]
+        keep = []
+        for name in names:
+            if name in seen:
+                removed += 1
+                continue
+            seen.add(name)
+            keep.append(name)
+        if not keep:
+            keep = [current]
+            seen.add(current)
+        line = '%saliases: [%s]' % (a.group(1), ", ".join('"%s"' % n for n in keep))
+    out.append(line)
+if removed:
+    open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    print("  duplicate aliases removed: %d" % removed)
+PY
+}
+
 # Append a llama-swap model that spawns p36-server. Idempotent: an existing key
 # is left alone (the live config on the box may have been tuned by hand).
 # p36-server has no /health endpoint, so checkEndpoint must be /v1/models or
 # llama-swap waits 120 s and then kills a perfectly healthy process.
 add_preonstar_swap_model() {
-    local key="$1" dir="$2" ctx="${3:-${PREONSTAR_CTX_DEFAULT}}" mtp="${4:-1}"
+    local key="$1" dir="$2" ctx="${3:-${PREONSTAR_CTX_DEFAULT}}"
+    local mtp_n="${4:-5}" kv="${5:-q4_0}" prefill="${6:-1024}"
     local cfg="/opt/llama-swap/config.yaml"
     local spec="" alias_list="\"${key}\""
     mkdir -p /opt/llama-swap
     [[ -s "$cfg" ]] || printf 'models:\n' > "$cfg"
     grep -qE '^models:' "$cfg" 2>/dev/null || printf 'models:\n' >> "$cfg"
+    repair_swap_aliases
 
     if grep -qxF "  ${key}:" "$cfg" 2>/dev/null; then
         log_ok "  llama-swap already has '${key}' — leaving it untouched"
@@ -465,26 +533,28 @@ add_preonstar_swap_model() {
 
     # MTP's practical ceiling is ~150-160K (vs ~192K without it). Past that the
     # extra UMA per token starts competing with the KV cache; warn, do not guess.
-    if [[ "$ctx" -gt 160000 ]] && [[ "$mtp" == "1" ]]; then
+    if [[ "$ctx" -gt 160000 ]] && [[ "$mtp_n" -gt 0 ]]; then
         log_warn "  ctx ${ctx} is past the MTP ceiling (~150-160K) — it may OOM with MTP on"
     fi
-    [[ "$mtp" == "1" ]] && spec=" --mtp-draft 5 --mtp-margin 1.0"
+    [[ "$mtp_n" -gt 0 ]] && spec=" --mtp-draft ${mtp_n} --mtp-margin 1.0"
 
     # The first PreonStar commit used "Qwen4-35B-A3B-abliterated-BCQ"; keep it
-    # (and "qwen4-bcq") as aliases so existing clients do not break.
-    if [[ "$key" == *abliterated* ]]; then
+    # (and "qwen4-bcq") as aliases so existing clients do not break. Only for the
+    # canonical entry: giving them to every 64K/130K variant makes llama-swap see
+    # the same alias on several models, which is invalid.
+    if [[ "$key" == "qwen4-35b-bcq-abliterated" ]]; then
         alias_list="\"${key}\", \"Qwen4-35B-A3B-abliterated-BCQ\", \"qwen4-bcq\""
     fi
 
     cat >> "$cfg" <<EOF
   ${key}:
     aliases: [${alias_list}]
-    cmd: ${PREONSTAR_DIR}/p36-server --vulkan -m ${dir} --ctx ${ctx}${spec} ${PREONSTAR_KV_FLAGS} --host 127.0.0.1 --port \${PORT}
+    cmd: ${PREONSTAR_DIR}/p36-server --vulkan -m ${dir} --ctx ${ctx}${spec} -ctk ${kv} -ctv ${kv} --prefill-chunk ${prefill} --host 127.0.0.1 --port \${PORT}
     checkEndpoint: /v1/models
     ttl: 600
 
 EOF
-    log_ok "  Added llama-swap model: ${key} (ctx ${ctx}, KV q4_0${spec:+, MTP 5})"
+    log_ok "  Added llama-swap model: ${key} (ctx ${ctx}, KV ${kv}, prefill ${prefill}${spec:+, MTP ${mtp_n}})"
 }
 
 install_preonstar() {
@@ -651,7 +721,9 @@ install_preonstar() {
             log_warn "llama-swap entry NOT added."
         else
             log_ok "BCQ model complete: ${dir} ($(du -sh "$dir" 2>/dev/null | awk '{print $1}'))"
-            add_preonstar_swap_model "$key" "$dir" "$ctx" "$mtp"
+            local _mtp_n=0
+            [[ "$mtp" == "1" ]] && _mtp_n=5
+            add_preonstar_swap_model "$key" "$dir" "$ctx" "$_mtp_n" "q4_0" "1024"
             _wired=1
         fi
     elif [[ "$want_download" == "0" ]]; then
@@ -1868,6 +1940,8 @@ if added:
 print("  aliases added to existing models: %d" % added)
 PY
 
+    repair_swap_aliases
+
     while true; do
         echo ""
         echo -e "  ${BLUE}═══════════════════════════════════════════════════════════════════${NC}"
@@ -1927,12 +2001,28 @@ PY
             _pctx="${_pctx:-${PREONSTAR_CTX_DEFAULT}}"
             [[ "$_pctx" =~ ^[0-9]+$ ]] || _pctx="${PREONSTAR_CTX_DEFAULT}"
 
+            echo ""
+            echo -e "  ${BLUE}── ⚡ PreonStar options for '${_palias}' ──${NC}"
+            local _pmtp="" _pkv="" _pprefill=""
+            prompt_input "    • MTP draft tokens [5] (0 = off, 1-5): " _pmtp
+            _pmtp="${_pmtp:-5}"
+            [[ "$_pmtp" =~ ^[0-5]$ ]] || { log_warn "  Invalid MTP value - using 5"; _pmtp=5; }
+            prompt_input "    • KV cache type [q4_0] (q4_0 / q8_0 / f16): " _pkv
+            _pkv="${_pkv:-q4_0}"
+            case "$_pkv" in
+                q4_0|q8_0|f16) ;;
+                *) log_warn "  Invalid KV type '${_pkv}' - using q4_0"; _pkv=q4_0;;
+            esac
+            prompt_input "    • Prefill chunk [1024] (512 / 1024 / 2048): " _pprefill
+            _pprefill="${_pprefill:-1024}"
+            [[ "$_pprefill" =~ ^[0-9]+$ ]] || _pprefill=1024
+
             if grep -qxF "  ${_palias}:" /opt/llama-swap/config.yaml 2>/dev/null; then
                 log_warn "  '${_palias}' is already in config.yaml - not adding it twice."
                 log_info "  Delete its block there first if you want to replace it."
                 continue
             fi
-            add_preonstar_swap_model "$_palias" "$_pdir" "$_pctx" 1
+            add_preonstar_swap_model "$_palias" "$_pdir" "$_pctx" "$_pmtp" "$_pkv" "$_pprefill"
             [[ -z "${first_alias:-}" ]] && first_alias="${_palias}"
 
             echo ""
@@ -2635,9 +2725,9 @@ EOF
     if [[ ! -x /opt/llama-swap/build/llama-swap ]]; then
         log_warn "llama-swap binary not found at /opt/llama-swap/build/llama-swap"
         log_warn "Run '${0} install' first to build llama-swap, then start it."
-    elif prompt_yn "Start llama-swap now to test?" y; then
-        if ! start_service llama-swap; then
-            log_warn "Could not start llama-swap. Check service status."
+    elif prompt_yn "Restart llama-swap now to load the new models?" y; then
+        if ! reload_llama_swap; then
+            log_warn "Could not restart llama-swap. Check service status."
         fi
         sleep 2
         if curl -s http://localhost:8080/v1/models >/dev/null 2>&1; then
@@ -2671,7 +2761,15 @@ cmd_configure_models() {
     log_info "=== BC-250 v10 Models Configuration (${DISTRO_NAME}) ==="
     configure_models 1
     log_ok "=== MODELS CONFIGURATION COMPLETE ==="
-    if is_systemd; then
+    if prompt_yn "Restart llama-swap now to load the changes?" y; then
+        reload_llama_swap || log_warn "Could not restart llama-swap. Check service status."
+        sleep 2
+        if curl -s http://localhost:8080/v1/models >/dev/null 2>&1; then
+            log_ok "llama-swap is responding with the new config"
+        else
+            log_warn "llama-swap is not responding yet. Check service status."
+        fi
+    elif is_systemd; then
         log_info "Restart llama-swap to apply: systemctl restart llama-swap"
     else
         log_info "Restart llama-swap to apply: rc-service llama-swap restart"
