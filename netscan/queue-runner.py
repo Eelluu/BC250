@@ -1811,7 +1811,7 @@ def _format_history_window(history, max_recent=12):
     condensed_text = "Contexto previo resumido:\n" + "\n".join(summary_items)
     return [{"role": "system", "content": condensed_text}] + recent
 
-def _remember_exchange(thread_id, user_text, assistant_text, max_chars=12000):
+def _remember_exchange(thread_id, user_text, assistant_text, max_chars=20000):
     """Persist a non-chat_llm turn (research, vision analysis) so follow-up
     questions have the actual result instead of just the user's prompt."""
     if thread_id is None:
