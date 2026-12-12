@@ -62,6 +62,10 @@ sudo ./install.sh install      # paquetes, llama.cpp, llama-swap, servicios
 sudo ./install.sh configure    # idioma, transporte, token, modelos, .env
 ```
 
+El menú de motor también ofrece **[4] PreonStar only**: se salta llama.cpp por completo y
+llama-swap hace de proxy de `p36-server` (misma API en `:8080`). Útil si el modelo BCQ es el
+único motor que quieres; llama.cpp se puede añadir luego con `install.sh switch-llama`.
+
 `install.sh` está **solo en inglés** y pregunta dos cosas de producto:
 
 ```

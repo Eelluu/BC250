@@ -61,6 +61,11 @@ sudo ./install.sh install      # Pakete, llama.cpp, llama-swap, Dienste
 sudo ./install.sh configure    # Sprache, Transport, Token, Modelle, .env
 ```
 
+Das Engine-Menü bietet außerdem **[4] PreonStar only**: llama.cpp wird komplett übersprungen,
+llama-swap proxy't stattdessen `p36-server` (gleiche API auf `:8080`). Nützlich, wenn das
+BCQ-Modell die einzige Engine sein soll; llama.cpp lässt sich später mit
+`install.sh switch-llama` ergänzen.
+
 `install.sh` ist **nur auf Englisch** und stellt zwei Produktfragen:
 
 ```

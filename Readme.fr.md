@@ -63,6 +63,10 @@ sudo ./install.sh install      # paquets, llama.cpp, llama-swap, services
 sudo ./install.sh configure    # langue, transport, jeton, modèles, .env
 ```
 
+Le menu du moteur propose aussi **[4] PreonStar only** : llama.cpp est entièrement ignoré et
+llama-swap sert de proxy à `p36-server` (même API sur `:8080`). Utile si le modèle BCQ est le
+seul moteur souhaité ; llama.cpp peut être ajouté ensuite avec `install.sh switch-llama`.
+
 `install.sh` est **uniquement en anglais** et pose deux questions produit :
 
 ```

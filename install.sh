@@ -16,6 +16,9 @@ VENV_DIR="${NETSCAN_DIR}/venv"
 # select_llama_fork() during install.
 LLAMA_FORK_NAME="TurboQuant"
 LLAMA_REPO_URL="https://github.com/TheTom/llama-cpp-turboquant"
+# 1 = do not build llama.cpp; PreonStar (p36-server) is the only engine and
+# llama-swap still runs as the OpenAI proxy in front of it.
+LLAMA_SKIP=0
 
 # PreonStar (p36): alternative Vulkan engine for Qwen4-35B-A3B in its own BCQ
 # directory format. It is not a llama.cpp fork and does not read arbitrary
@@ -222,17 +225,19 @@ select_llama_fork() {
         printf '%s\n' "  [1] TurboQuant fork (TheTom/llama-cpp-turboquant) — MTP speculative decoding, tuned for fast generation" >&2
         printf '%s\n' "  [2] Mainline llama.cpp (ggml-org/llama.cpp) — the original upstream" >&2
         printf '%s\n' "  [3] bee llama.cpp (Anbeeld/beellama.cpp) — DFlash + flash-attention / speculative improvements" >&2
-        printf '%s' "Choose [1-3] (default 1): " >&2
+        printf '%s\n' "  [4] PreonStar only — no llama.cpp; llama-swap runs p36-server in front of the BCQ model" >&2
+        printf '%s' "Choose [1-4] (default 1): " >&2
         if ! IFS= read -r choice; then
             printf '\n' >&2
             choice="1"
         fi
         choice="${choice:-1}"
         case "$choice" in
-            1) LLAMA_FORK_NAME="TurboQuant";            LLAMA_REPO_URL="https://github.com/TheTom/llama-cpp-turboquant"; return 0;;
-            2) LLAMA_FORK_NAME="mainline";              LLAMA_REPO_URL="https://github.com/ggml-org/llama.cpp";           return 0;;
-            3) LLAMA_FORK_NAME="bee llama.cpp";         LLAMA_REPO_URL="https://github.com/Anbeeld/beellama.cpp";         return 0;;
-            *) printf '%s\n' "Please choose 1, 2 or 3." >&2;;
+            1) LLAMA_SKIP=0; LLAMA_FORK_NAME="TurboQuant";    LLAMA_REPO_URL="https://github.com/TheTom/llama-cpp-turboquant"; return 0;;
+            2) LLAMA_SKIP=0; LLAMA_FORK_NAME="mainline";      LLAMA_REPO_URL="https://github.com/ggml-org/llama.cpp";           return 0;;
+            3) LLAMA_SKIP=0; LLAMA_FORK_NAME="bee llama.cpp"; LLAMA_REPO_URL="https://github.com/Anbeeld/beellama.cpp";         return 0;;
+            4) LLAMA_SKIP=1; LLAMA_FORK_NAME="PreonStar only"; LLAMA_REPO_URL=""; return 0;;
+            *) printf '%s\n' "Please choose 1, 2, 3 or 4." >&2;;
         esac
     done
 }
@@ -1143,6 +1148,9 @@ EOF
 
     # ── 4. Build llama.cpp (Vulkan) — selectable fork ──
     select_llama_fork
+    if [[ "$LLAMA_SKIP" == "1" ]]; then
+        log_info "PreonStar-only: skipping llama.cpp (llama-swap will proxy p36-server)."
+    else
     log_info "Cloning llama.cpp (${LLAMA_FORK_NAME})..."
     if [[ -d /opt/llama.cpp ]]; then
         # If the installed checkout is from a different fork, warn loudly and
@@ -1179,6 +1187,7 @@ EOF
     cmake -B build -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release -j"$(nproc)"
     log_ok "llama.cpp built: /opt/llama.cpp/build/bin/llama-server"
+    fi
 
     # ── 5. Build mainline llama-swap ──
     log_info "Cloning mainline llama-swap (mostlygeek)..."
@@ -1480,7 +1489,10 @@ YAMLEOF
             --no-preonstar) _want_preonstar=-1;;
         esac
     done
-    if [[ "$_want_preonstar" == "1" ]]; then
+    if [[ "$LLAMA_SKIP" == "1" ]]; then
+        log_info "PreonStar is the only engine selected: installing it now."
+        install_preonstar
+    elif [[ "$_want_preonstar" == "1" ]]; then
         install_preonstar
     elif [[ "$_want_preonstar" == "0" ]] && [[ -t 0 ]]; then
         if prompt_yn "Also install PreonStar (alternative Vulkan engine + Qwen4-35B-A3B BCQ, ~23 GB)?" n; then
@@ -2590,12 +2602,16 @@ cmd_switch_llama() {
     require_root
     log_info "=== BC-250 v10 llama.cpp fork switch (${DISTRO_NAME}) ==="
 
+    select_llama_fork
+    if [[ "$LLAMA_SKIP" == "1" ]]; then
+        log_err "switch-llama rebuilds llama.cpp; use '${0} preonstar' for the PreonStar engine."
+        return 1
+    fi
+    log_info "Target: ${LLAMA_FORK_NAME} (${LLAMA_REPO_URL})"
+
     log_info "Stopping services before rebuild..."
     stop_service llama-swap 2>/dev/null || true
     stop_service queue-runner 2>/dev/null || true
-
-    select_llama_fork
-    log_info "Target: ${LLAMA_FORK_NAME} (${LLAMA_REPO_URL})"
 
     if [[ -d /opt/llama.cpp ]]; then
         # Same logic as cmd_install section 4: warn if a different fork is
@@ -2883,9 +2899,9 @@ cmd_help() {
 Usage: ${0} <command>
 
 Commands:
-  install      Install dependencies, build llama.cpp (choose fork: TurboQuant / mainline / bee.cpp)
-               + llama-swap + stable-diffusion.cpp + whisper.cpp, select jobs interactively,
-               create OpenRC/systemd services.
+  install      Install dependencies, build llama.cpp (choose fork: TurboQuant / mainline / bee.cpp,
+               or [4] PreonStar-only with no llama.cpp) + llama-swap + stable-diffusion.cpp +
+               whisper.cpp, select jobs interactively, create OpenRC/systemd services.
   configure    Set up Discord token, llama-swap models, .env, profile.json.
   configure-models  Re-run ONLY the llama-swap model menu (scan models, add/edit, assign
                primary/fallback/smart roles) without touching the rest of .env.
