@@ -19,6 +19,8 @@ LLAMA_REPO_URL="https://github.com/TheTom/llama-cpp-turboquant"
 # 1 = do not build llama.cpp; PreonStar (p36-server) is the only engine and
 # llama-swap still runs as the OpenAI proxy in front of it.
 LLAMA_SKIP=0
+# Set by configure_huggingface(); consumed by the .env template in 'configure'.
+HF_PERF=""
 
 # PreonStar (p36): alternative Vulkan engine for Qwen4-35B-A3B in its own BCQ
 # directory format. It is not a llama.cpp fork and does not read arbitrary
@@ -276,6 +278,61 @@ find_hf_cli() {
         fi
     done
     return 1
+}
+
+# Is a Hugging Face token already stored locally? Used to avoid asking twice
+# when 'install' configures HF before downloading PreonStar and 'configure' runs
+# later.
+hf_is_configured() {
+    local cli
+    cli=$(find_hf_cli) || return 1
+    if [[ "$(basename "$cli")" == "hf" ]]; then
+        "$cli" auth whoami >/dev/null 2>&1
+    else
+        "$cli" whoami >/dev/null 2>&1
+    fi
+}
+
+# Configure Hugging Face once, before the first model download. `force=1` asks
+# even when already logged in (install); `force=0` skips silently (configure on
+# an existing box, where the token is already there).
+configure_huggingface() {
+    local force="${1:-1}" _hf_cli
+    if [[ "$force" != "1" ]] && hf_is_configured; then
+        log_ok "Hugging Face already configured (change it with: hf auth login)"
+        return 0
+    fi
+    log_info "--- Hugging Face Configuration ---"
+    if ! prompt_yn "Configure Hugging Face (for model downloads)?" y; then
+        return 0
+    fi
+    log_info "Get your free token at: https://huggingface.co/settings/tokens"
+    if ! _hf_cli=$(find_hf_cli); then
+        log_info "Installing standalone hf CLI..."
+        curl -LsSf https://hf.co/cli/install.sh | bash >/dev/null 2>&1 || \
+            log_warn "hf CLI install failed - will fall back to huggingface-cli from pip"
+        _hf_cli=$(find_hf_cli) || true
+    fi
+    if [[ -n "$_hf_cli" ]]; then
+        if [[ "$(basename "$_hf_cli")" == "hf" ]] && "$_hf_cli" auth whoami >/dev/null 2>&1; then
+            log_ok "Already logged in to Hugging Face - skipping login"
+        else
+            log_info "Logging in to Hugging Face (token stored locally)..."
+            if [[ "$(basename "$_hf_cli")" == "hf" ]]; then
+                "$_hf_cli" auth login || log_warn "HF login failed or skipped."
+            else
+                "$_hf_cli" login || log_warn "HF login failed or skipped."
+            fi
+        fi
+    else
+        log_warn "Neither 'hf' nor 'huggingface-cli' found. Run: pip install -U huggingface_hub"
+    fi
+    if prompt_yn "Enable high-performance downloads (parallel chunks via hf-xet)?" y; then
+        HF_PERF=1
+        if [[ -f "${NETSCAN_DIR}/.env" ]]; then
+            env_key_set HF_XET_HIGH_PERFORMANCE 1
+        fi
+    fi
 }
 
 # Escape & \ and the | delimiter for use inside a sed s||| replacement string.
@@ -1498,6 +1555,11 @@ YAMLEOF
         log_ok "Created default /opt/llama-swap/config.yaml"
     fi
 
+    # Hugging Face must be configured BEFORE the first model download. The
+    # PreonStar model is fetched below; 'configure' runs later and would
+    # otherwise ask for a token after the 23 GB were already downloaded.
+    configure_huggingface 1
+
     # ── 11.5 Optional: PreonStar engine (Qwen4-35B-A3B BCQ) ──────────────────
     # A separate engine, not a llama.cpp fork: llama-swap runs it as one more
     # model. Asked, never assumed: it is a build plus a ~23 GB download.
@@ -2224,35 +2286,8 @@ cmd_configure() {
         prompt_input "ESRGAN upscale model (Enter=auto): " sd_esrgan
 
         log_info ""
-        log_info "--- Hugging Face Configuration ---"
-        if prompt_yn "Configure Hugging Face (for model downloads)?" y; then
-            log_info "Get your free token at: https://huggingface.co/settings/tokens"
-            local _hf_cli
-            if ! _hf_cli=$(find_hf_cli); then
-                # Auto-install the standalone hf CLI (https://hf.co/cli)
-                log_info "Installing standalone hf CLI..."
-                curl -LsSf https://hf.co/cli/install.sh | bash >/dev/null 2>&1 || log_warn "hf CLI install failed — will fall back to huggingface-cli from pip"
-                _hf_cli=$(find_hf_cli) || true
-            fi
-            if [[ -n "$_hf_cli" ]]; then
-                # Already logged in? (hf auth whoami returns 0 when authenticated)
-                if [[ "$(basename "$_hf_cli")" == "hf" ]] && "$_hf_cli" auth whoami >/dev/null 2>&1; then
-                    log_ok "Already logged in to Hugging Face — skipping login"
-                else
-                    log_info "Logging in to Hugging Face (token stored locally)..."
-                    if [[ "$(basename "$_hf_cli")" == "hf" ]]; then
-                        "$_hf_cli" auth login || log_warn "HF login failed or skipped."
-                    else
-                        "$_hf_cli" login || log_warn "HF login failed or skipped."
-                    fi
-                fi
-            else
-                log_warn "Neither 'hf' nor 'huggingface-cli' found. Run: pip install -U huggingface_hub"
-            fi
-            if prompt_yn "Enable high-performance downloads (parallel chunks via hf-xet)?" y; then
-                hf_perf="1"
-            fi
-        fi
+        configure_huggingface 0
+        hf_perf="${HF_PERF:-$(env_get HF_XET_HIGH_PERFORMANCE)}"
 
         local env_tmpl
         env_tmpl=$(mktemp)
@@ -3048,6 +3083,11 @@ cmd_searxng() {
 cmd_preonstar() {
     require_root
     shift  # drop the subcommand name
+    # HF login first: the engine build is quick, the 23 GB model is not.
+    case " $* " in
+        *" --no-download "*) ;;
+        *) configure_huggingface 0 ;;
+    esac
     install_preonstar "$@"
 }
 
