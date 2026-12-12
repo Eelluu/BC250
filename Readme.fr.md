@@ -67,6 +67,10 @@ Le menu du moteur propose aussi **[4] PreonStar only** : llama.cpp est entièrem
 llama-swap sert de proxy à `p36-server` (même API sur `:8080`). Utile si le modèle BCQ est le
 seul moteur souhaité ; llama.cpp peut être ajouté ensuite avec `install.sh switch-llama`.
 
+`install` ne fait que **compiler** le moteur PreonStar. Le modèle BCQ (~23 Go) est téléchargé
+plus tard par `configure` (après le jeton Hugging Face) puis ajouté à llama-swap par
+`configure-models`, où vous choisissez le contexte de chaque entrée.
+
 `install.sh` est **uniquement en anglais** et pose deux questions produit :
 
 ```

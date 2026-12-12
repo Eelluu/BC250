@@ -65,6 +65,10 @@ The engine menu also offers **[4] PreonStar only**: it skips llama.cpp entirely 
 llama-swap proxy `p36-server` (still the same `:8080` API). Useful if the BCQ model is the only
 engine you want; llama.cpp can be added later with `install.sh switch-llama`.
 
+`install` only **builds** the PreonStar engine. The ~23 GB BCQ model is downloaded later by
+`configure` (after the Hugging Face token) and added to llama-swap by `configure-models`, where
+you choose the context size per entry.
+
 `install.sh` is **English only** and asks two product questions:
 
 ```

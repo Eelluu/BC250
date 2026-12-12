@@ -494,19 +494,24 @@ install_preonstar() {
 
     # Flags beat prompts, so 'install.sh preonstar --base --ctx=153600' works
     # unattended. With no flags, the interactive prompts below apply.
-    local want_download=1 variant="" ctx="${PREONSTAR_CTX_DEFAULT}" mtp="1" _ctx_set=0 _arg
+    local want_download=1 want_build=1 want_entry=1
+    local variant="" ctx="${PREONSTAR_CTX_DEFAULT}" mtp="1" _ctx_set=0 _arg
     for _arg in "$@"; do
         case "$_arg" in
-            --no-download) want_download=0;;
-            --abliterated) variant="abliterated";;
-            --base)        variant="base";;
-            --ctx=*)       ctx="${_arg#*=}"; _ctx_set=1;;
-            --mtp)         mtp=1;;
-            --no-mtp)      mtp=0;;
+            --engine-only)  want_download=0; want_entry=0;;
+            --download-only) want_build=0; want_entry=0;;
+            --no-entry)     want_entry=0;;
+            --no-download)  want_download=0;;
+            --abliterated)  variant="abliterated";;
+            --base)         variant="base";;
+            --ctx=*)        ctx="${_arg#*=}"; _ctx_set=1;;
+            --mtp)          mtp=1;;
+            --no-mtp)       mtp=0;;
         esac
     done
     [[ "$ctx" =~ ^[0-9]+$ ]] || ctx="${PREONSTAR_CTX_DEFAULT}"
 
+    if [[ "$want_build" == "1" ]]; then
     # 1. Shader front end. The repo ships ./glslc as a thin wrapper around
     # glslangValidator, so shaderc/glslc alone is not enough.
     if ! command -v glslangValidator >/dev/null 2>&1; then
@@ -550,12 +555,13 @@ install_preonstar() {
         fi
     done
     log_ok "Built: ${PREONSTAR_DIR}/p36-server"
+    fi  # want_build
 
     # 4. Model variant. Both repos have the same 52-file BCQ layout; only the
     # base weights differ (base model Qwen/Qwen4-35B-A3B vs its abliterated
     # derivative). They are alternatives, not complements: one at a time.
-    if [[ -t 0 ]]; then
-        if [[ -z "$variant" ]]; then
+    if [[ -t 0 ]] && [[ "$want_download" == "1" || "$want_entry" == "1" ]]; then
+        if [[ "$want_download" == "1" ]] && [[ -z "$variant" ]]; then
             echo ""
             log_info "Which Qwen4-35B-A3B BCQ should be downloaded (~23.3 GB)?"
             echo "    [a] abliterated (uncensored)   ${PREONSTAR_MODEL_ABLITERATED}"
@@ -570,13 +576,17 @@ install_preonstar() {
             esac
         fi
 
-        if [[ "$_ctx_set" == "0" ]]; then
+        # Context is a llama-swap entry property, chosen in configure-models.
+        # Only ask here for the standalone 'preonstar' path that also adds it.
+        if [[ "$want_entry" == "1" ]] && [[ "$_ctx_set" == "0" ]]; then
             local _ctx_in=""
             prompt_input "  Context size [${PREONSTAR_CTX_DEFAULT}] (150K + MTP; '--no-mtp' allows ~192K): " _ctx_in
             [[ -n "${_ctx_in}" ]] && ctx="${_ctx_in}"
             [[ "$ctx" =~ ^[0-9]+$ ]] || ctx="${PREONSTAR_CTX_DEFAULT}"
         fi
     fi
+    local _wired=0
+    if [[ "$want_download" == "1" || "$want_entry" == "1" ]]; then
     variant="${variant:-abliterated}"
     if [[ "$ctx" -gt 160000 ]] && [[ "$mtp" == "1" ]]; then
         log_warn "  ctx ${ctx} is past the MTP ceiling (~150-160K): it may OOM with MTP on."
@@ -633,7 +643,6 @@ install_preonstar() {
 
     # 6. Verify completeness before pointing llama-swap at a half-downloaded dir
     # (a missing expert file fails at load, not at startup, and reads like a hang).
-    local _wired=0
     if [[ -f "${dir}/bcq.json" ]]; then
         local _experts
         _experts=$(find "$dir" -maxdepth 1 -name 'experts_*.safetensors' 2>/dev/null | wc -l | tr -d ' ')
@@ -648,6 +657,7 @@ install_preonstar() {
     elif [[ "$want_download" == "0" ]]; then
         log_info "No model at ${dir} (download skipped)."
     fi
+    fi  # want_download || want_entry
 
     # 7. Smart mode is the programming mode, so PreonStar is its natural model:
     # set LLM_SMART_MODEL when it is still empty (never overwrite a choice).
@@ -673,17 +683,20 @@ install_preonstar() {
     log_info ""
     if [[ "$_wired" == "1" ]]; then
         log_ok "PreonStar is wired into llama-swap as a normal model."
+        log_info "  Restart the proxy to pick it up:"
+        if is_systemd; then
+            log_info "    systemctl restart llama-swap"
+        else
+            log_info "    rc-service llama-swap zap && rc-service llama-swap start"
+        fi
+        log_info "  Then choose it (and give it a role) with: ${0} configure-models"
+    elif [[ -n "${dir:-}" ]] && [[ -f "${dir}/bcq.json" ]]; then
+        log_ok "Model present at ${dir}. No llama-swap entry was added."
+        log_info "  Add it (and choose the context) with: ${0} configure-models"
     else
-        log_warn "PreonStar binaries are built, but the llama-swap entry was not added."
-        log_info "Download the model and re-run: ${0} preonstar"
+        log_ok "PreonStar engine built. The model was not downloaded."
+        log_info "  Download it later with: ${0} preonstar"
     fi
-    log_info "  Restart the proxy to pick it up:"
-    if is_systemd; then
-        log_info "    systemctl restart llama-swap"
-    else
-        log_info "    rc-service llama-swap zap && rc-service llama-swap start"
-    fi
-    log_info "  Then choose it (and give it a role) with: ${0} configure-models"
     log_info "  Status: preonstar-ctl status"
 }
 
@@ -1555,14 +1568,11 @@ YAMLEOF
         log_ok "Created default /opt/llama-swap/config.yaml"
     fi
 
-    # Hugging Face must be configured BEFORE the first model download. The
-    # PreonStar model is fetched below; 'configure' runs later and would
-    # otherwise ask for a token after the 23 GB were already downloaded.
-    configure_huggingface 1
-
     # ── 11.5 Optional: PreonStar engine (Qwen4-35B-A3B BCQ) ──────────────────
     # A separate engine, not a llama.cpp fork: llama-swap runs it as one more
-    # model. Asked, never assumed: it is a build plus a ~23 GB download.
+    # model. Install builds the ENGINE only; the ~23 GB BCQ model is downloaded
+    # later in 'configure' (after the HF token) and added with configure-models,
+    # where the context size is chosen.
     local _want_preonstar=0
     for _arg in "$@"; do
         case "$_arg" in
@@ -1571,13 +1581,13 @@ YAMLEOF
         esac
     done
     if [[ "$LLAMA_SKIP" == "1" ]]; then
-        log_info "PreonStar is the only engine selected: installing it now."
-        install_preonstar
+        log_info "PreonStar is the only engine selected: building it now (model later in configure)."
+        install_preonstar --engine-only
     elif [[ "$_want_preonstar" == "1" ]]; then
-        install_preonstar
+        install_preonstar --engine-only
     elif [[ "$_want_preonstar" == "0" ]] && [[ -t 0 ]]; then
-        if prompt_yn "Also install PreonStar (alternative Vulkan engine + Qwen4-35B-A3B BCQ, ~23 GB)?" n; then
-            install_preonstar
+        if prompt_yn "Also build PreonStar (alternative Vulkan engine; model is downloaded later in configure)?" n; then
+            install_preonstar --engine-only
         fi
     fi
 
@@ -2289,6 +2299,16 @@ cmd_configure() {
         configure_huggingface 0
         hf_perf="${HF_PERF:-$(env_get HF_XET_HIGH_PERFORMANCE)}"
 
+        # PreonStar model download belongs here: after the HF token and before
+        # the model menu. No llama-swap entry yet: configure-models asks for the
+        # context size when the model is added.
+        if [[ -x "${PREONSTAR_DIR}/p36-server" ]]; then
+            log_info ""
+            if prompt_yn "Download a PreonStar Qwen4-35B-A3B BCQ model now (~23 GB)?" n; then
+                install_preonstar --download-only
+            fi
+        fi
+
         local env_tmpl
         env_tmpl=$(mktemp)
         cat > "$env_tmpl" <<EOF
@@ -2974,7 +2994,8 @@ Commands:
   preonstar    Build/update PreonStar (p36, separate Vulkan engine for Qwen4-35B-A3B
                in BCQ format) and register it in llama-swap as one more model.
                Flags: --abliterated | --base (model variant, default abliterated),
-               --no-download, --ctx=N, --no-mtp.
+               --no-download, --download-only, --engine-only, --ctx=N, --no-mtp.
+               'install' builds the engine only; the model is downloaded by 'configure'.
   help         Show this help.
 
 Examples:
