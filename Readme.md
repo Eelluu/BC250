@@ -113,7 +113,9 @@ ceiling with MTP (~150–160K); without MTP the model reaches ~192K. Alpha softw
 
 ## 6. RAM budget
 
-Memory is shared by CPU and GPU. Idle, **without a model loaded**:
+Memory is shared by CPU and GPU. Idle, **without a model loaded**. These are estimates from
+process footprints, **pending a real idle measurement on the BC-250**; they will be replaced
+with measured values once the box is available:
 
 | Component | RAM |
 |---|---:|

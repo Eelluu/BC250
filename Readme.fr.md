@@ -114,7 +114,9 @@ MTP (~150–160K) ; sans MTP ~192K. Logiciel alpha.
 
 ## 6. Consommation RAM
 
-La mémoire est partagée entre CPU et GPU. Au repos, **sans modèle chargé** :
+La mémoire est partagée entre CPU et GPU. Au repos, **sans modèle chargé**. Ces valeurs sont
+des estimations issues de l'empreinte des processus, **en attente d'une mesure réelle au repos
+sur le BC-250** ; elles seront remplacées dès que la carte sera disponible :
 
 | Composant | RAM |
 |---|---:|

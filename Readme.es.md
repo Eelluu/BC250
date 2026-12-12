@@ -114,7 +114,9 @@ con MTP (~150–160K); sin MTP llega a ~192K. Software alpha.
 
 ## 6. Gasto de RAM
 
-La memoria se comparte entre CPU y GPU. En reposo, **sin modelo cargado**:
+La memoria se comparte entre CPU y GPU. En reposo, **sin modelo cargado**. Son estimaciones a
+partir del footprint de los procesos, **pendientes de una medición real en la BC-250**; se
+sustituirán por valores medidos cuando la placa esté disponible:
 
 | Componente | RAM |
 |---|---:|

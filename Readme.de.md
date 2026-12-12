@@ -112,7 +112,9 @@ MTP (~150–160K); ohne MTP ~192K. Alpha-Software.
 
 ## 6. RAM-Verbrauch
 
-Der Speicher wird von CPU und GPU geteilt. Im Leerlauf, **ohne geladenes Modell**:
+Der Speicher wird von CPU und GPU geteilt. Im Leerlauf, **ohne geladenes Modell**. Diese Werte
+sind Schätzungen aus dem Prozess-Footprint und **warten auf eine echte Leerlaufmessung auf dem
+BC-250**; sie werden ersetzt, sobald die Platine verfügbar ist:
 
 | Komponente | RAM |
 |---|---:|
