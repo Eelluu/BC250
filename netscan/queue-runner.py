@@ -1785,7 +1785,7 @@ def clean_llm_reply(text):
     text = re.sub(r'^EXEC:.*$', '', text, flags=re.MULTILINE)
     return text.strip()
 
-def _format_history_window(history, max_recent=8):
+def _format_history_window(history, max_recent=12):
     """Keep the last `max_recent` messages verbatim. If there are older messages,
     condense them into a compact context summary to save prompt prefill tokens on BC-250."""
     if not history or len(history) <= max_recent:
@@ -1804,12 +1804,30 @@ def _format_history_window(history, max_recent=8):
                 text = f"Salida de: {', '.join(cmds[:3])}"
             else:
                 text = "Comando ejecutado."
-        elif len(text) > 160:
-            text = text[:160] + "..."
+        elif len(text) > 300:
+            text = text[:300] + "..."
         summary_items.append(f"- {role}: {text}")
 
     condensed_text = "Contexto previo resumido:\n" + "\n".join(summary_items)
     return [{"role": "system", "content": condensed_text}] + recent
+
+def _remember_exchange(thread_id, user_text, assistant_text, max_chars=12000):
+    """Persist a non-chat_llm turn (research, vision analysis) so follow-up
+    questions have the actual result instead of just the user's prompt."""
+    if thread_id is None:
+        return
+    try:
+        if thread_id not in _chat_histories:
+            _chat_histories[thread_id] = []
+        _chat_histories[thread_id].append({"role": "user", "content": (user_text or "")[:max_chars]})
+        _chat_histories[thread_id].append({"role": "assistant", "content": (assistant_text or "")[:max_chars]})
+        if len(_chat_histories[thread_id]) > 40:
+            _chat_histories[thread_id] = _chat_histories[thread_id][-40:]
+        _thread_last_active[thread_id] = time.time()
+        save_history()
+    except Exception as e:
+        log(f"  history remember failed: {_exc_summary(e)}")
+
 
 def _completion_once(messages, temperature=0.7, max_tokens=8192, timeout=None):
     """Single non-streamed chat completion (fallback path)."""
@@ -2217,12 +2235,14 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                     if out is not None:
                         outputs.append(f"$ {cmd}\n{out}")
 
-                combined_output = "\n\n".join(outputs)[:2000]
+                # 64K context here: 2K was throwing away most of a research/tool
+                # result and follow-up questions then had nothing to work with.
+                combined_output = "\n\n".join(outputs)[:8000]
                 messages.append({"role": "assistant", "content": reply})
                 messages.append({"role": "user", "content": f"Command outputs:\n{combined_output}"})
 
                 # Record intermediate tool interactions for history continuity
-                hist_out = combined_output[:800] + ("\n... [truncated for history]" if len(combined_output) > 800 else "")
+                hist_out = combined_output[:4000] + ("\n... [truncated for history]" if len(combined_output) > 4000 else "")
                 tool_turns.append({"role": "assistant", "content": reply})
                 tool_turns.append({"role": "user", "content": f"Command outputs:\n{hist_out}"})
                 continue
@@ -3487,7 +3507,7 @@ def process_discord_chat(tag=None):
                         discord_send_to_channel(thread_channel, "🦞 GPU ocupada — imagen en cola.")
                 elif tool == 'research':
                     discord_send_to_channel(thread_channel, "🔬 Investigando…")
-                    run_research_from_discord(arg, thread_channel)
+                    run_research_from_discord(arg, thread_channel, getattr(thread_channel, "id", None))
             continue
         att_path = msg['attachments'][0] if msg['attachments'] else None
         fallback_ref = False
@@ -3528,12 +3548,13 @@ def process_discord_chat(tag=None):
                 res = analyze_image_with_vision(att_path, msg['text'])
                 if res:
                     discord_send_to_channel(thread_channel, f"👁️ {res}")
+                    _remember_exchange(msg['thread_id'], msg['text'], res)
                     if att_path and not fallback_ref:
                         _remove_tmp_files([att_path])
                     continue
             # Research mode: autonomous multi-step research
             if is_research_intent(msg['text']):
-                run_research_from_discord(msg['text'], thread_channel)
+                run_research_from_discord(msg['text'], thread_channel, msg['thread_id'])
                 if att_path and not fallback_ref:
                     _remove_tmp_files([att_path])
                 continue
@@ -3613,8 +3634,8 @@ def is_research_intent(text):
     return any(kw in lower for kw in RESEARCH_KEYWORDS)
 
 
-def run_research_from_discord(text, thread_channel):
-    """Run the research agent and send results to Discord thread."""
+def run_research_from_discord(text, thread_channel, thread_id=None):
+    """Run the research agent, send the result and keep it in chat history."""
     try:
         from research_agent import run_research
         discord_send_to_channel(thread_channel, "🔬 **Starting deep research...** This may take a few minutes.")
@@ -3633,6 +3654,9 @@ def run_research_from_discord(text, thread_channel):
             for i in range(0, len(answer), SIGNAL_MAX_REPLY):
                 chunk = answer[i:i + SIGNAL_MAX_REPLY]
                 discord_send_to_channel(thread_channel, chunk)
+        # The research path bypasses chat_with_llm; persist the result or the
+        # next "y sobre X?" has no context at all.
+        _remember_exchange(thread_id or getattr(thread_channel, "id", None), text, answer)
     except ImportError:
         discord_send_to_channel(thread_channel, "❌ research_agent.py not found on server.")
     except Exception as e:
