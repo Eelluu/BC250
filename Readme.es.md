@@ -116,6 +116,18 @@ preonstar-ctl swap                    # vuelve a llama-swap
 Entrada por defecto: `--ctx 153600` (150K), `-ctk q4_0 -ctv q4_0`, MTP 5. Es el techo práctico
 con MTP (~150–160K); sin MTP llega a ~192K. Software alpha.
 
+**Distinto contexto por modo.** llama-swap no puede cambiar `--ctx` en un proceso vivo, así que
+añade el mismo modelo dos veces con alias distintos y roles distintos:
+
+```text
+[p1] alias qwen4-bcq-64k   ctx 65536   rol p   (assistant, MTP on)
+[p1] alias qwen4-bcq-130k  ctx 130000  rol s   (smart,     MTP on)
+```
+
+Las dos entradas apuntan al mismo directorio BCQ (no se duplican pesos en disco). Assistant carga
+la de 64K; smart precarga la de 130K. Cambiar de modo cuesta una recarga del modelo, no una
+copia. Lo mismo vale para llama.cpp con dos valores de `-c` sobre el mismo GGUF.
+
 ## 6. Gasto de RAM
 
 La memoria se comparte entre CPU y GPU. En reposo, **sin modelo cargado**. Son estimaciones a

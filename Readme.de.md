@@ -115,6 +115,18 @@ preonstar-ctl swap                    # zurück zu llama-swap
 Standard: `--ctx 153600` (150K), `-ctk q4_0 -ctv q4_0`, MTP 5. Das ist die praktische Grenze mit
 MTP (~150–160K); ohne MTP ~192K. Alpha-Software.
 
+**Anderer Kontext pro Modus.** llama-swap kann `--ctx` nicht an einem laufenden Prozess ändern.
+Dasselbe Modell zweimal mit verschiedenen Aliasen und Rollen eintragen:
+
+```text
+[p1] alias qwen4-bcq-64k   ctx 65536   Rolle p   (assistant, MTP an)
+[p1] alias qwen4-bcq-130k  ctx 130000  Rolle s   (smart,     MTP an)
+```
+
+Beide zeigen auf dasselbe BCQ-Verzeichnis (keine doppelten Gewichte). Assistant lädt 64K, smart
+lädt 130K; der Wechsel kostet ein Neuladen, keine Kopie. Dasselbe geht mit llama.cpp und zwei
+`-c`-Werten auf derselben GGUF.
+
 ## 6. RAM-Verbrauch
 
 Der Speicher wird von CPU und GPU geteilt. Im Leerlauf, **ohne geladenes Modell**. Diese Werte

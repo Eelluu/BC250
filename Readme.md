@@ -115,6 +115,18 @@ preonstar-ctl swap                    # back to llama-swap
 Default entry: `--ctx 153600` (150K), `-ctk q4_0 -ctv q4_0`, MTP 5. That is the practical
 ceiling with MTP (~150–160K); without MTP the model reaches ~192K. Alpha software.
 
+**Different context per mode.** llama-swap cannot change `--ctx` on a running process, so add
+the same model twice under different aliases and give them different roles:
+
+```text
+[p1] alias qwen4-bcq-64k   ctx 65536   role p   (assistant, MTP on)
+[p1] alias qwen4-bcq-130k  ctx 130000  role s   (smart,     MTP on)
+```
+
+Both entries point at the same BCQ directory (no duplicate weights on disk). Assistant loads
+the 64K entry; smart preloads the 130K one. Switching costs a model reload, not a copy. The
+same trick works for llama.cpp with two `-c` values on the same GGUF.
+
 ## 6. RAM budget
 
 Memory is shared by CPU and GPU. Idle, **without a model loaded**. These are estimates from
