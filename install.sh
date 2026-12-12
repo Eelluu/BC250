@@ -2529,22 +2529,32 @@ EOF
 
         log_info ""
         log_info "🎬 VIDEO models (WAN 2.2 two-pass) — saved to ${sd_base_dir}/wan"
+        local _want_wan=0
         if prompt_yn "Download WAN 2.2 T2V A14B (text-to-video, HighNoise + LowNoise Q4_K_M)?" n; then
+            _want_wan=1
             hf_download "QuantStack/Wan2.2-T2V-A14B-GGUF" "HighNoise/Wan2.2-T2V-A14B-HighNoise-Q4_K_M.gguf" "${sd_base_dir}/wan"
             hf_download "QuantStack/Wan2.2-T2V-A14B-GGUF" "LowNoise/Wan2.2-T2V-A14B-LowNoise-Q4_K_M.gguf" "${sd_base_dir}/wan"
         fi
         if prompt_yn "Download WAN 2.2 I2V A14B (image-to-video, HighNoise + LowNoise Q4_K_M)?" n; then
+            _want_wan=1
             log_info "  Note: attach an image in Discord with generate-video to animate it."
             hf_download "QuantStack/Wan2.2-I2V-A14B-GGUF" "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf" "${sd_base_dir}/wan"
             hf_download "QuantStack/Wan2.2-I2V-A14B-GGUF" "LowNoise/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf" "${sd_base_dir}/wan"
         fi
-        # VAE + text encoder are shared by both T2V and I2V
-        if [[ ! -f "${sd_base_dir}/wan/wan_2.1_vae.safetensors" ]] && \
-           [[ ! -f "${sd_base_dir}/wan/split_files/vae/wan_2.1_vae.safetensors" ]]; then
-            hf_download "Comfy-Org/Wan_2.1_ComfyUI_repackaged" "split_files/vae/wan_2.1_vae.safetensors" "${sd_base_dir}/wan"
-        fi
-        if [[ ! -f "${sd_base_dir}/wan/umt5-xxl-encoder-Q4_K_M.gguf" ]]; then
-            hf_download "city96/umt5-xxl-encoder-gguf" "umt5-xxl-encoder-Q4_K_M.gguf" "${sd_base_dir}/wan"
+        # VAE + text encoder are shared by both T2V and I2V, but they are only
+        # needed if a WAN model was requested now OR already exists on disk.
+        # Answering "no" to both used to download 254 MB + 1 GB for nothing.
+        if [[ "$_want_wan" == "1" ]] || \
+           [[ -n "$(find "${sd_base_dir}/wan" -maxdepth 2 -name 'Wan2.2-*.gguf' -print -quit 2>/dev/null)" ]]; then
+            if [[ ! -f "${sd_base_dir}/wan/wan_2.1_vae.safetensors" ]] && \
+               [[ ! -f "${sd_base_dir}/wan/split_files/vae/wan_2.1_vae.safetensors" ]]; then
+                hf_download "Comfy-Org/Wan_2.1_ComfyUI_repackaged" "split_files/vae/wan_2.1_vae.safetensors" "${sd_base_dir}/wan"
+            fi
+            if [[ ! -f "${sd_base_dir}/wan/umt5-xxl-encoder-Q4_K_M.gguf" ]]; then
+                hf_download "city96/umt5-xxl-encoder-gguf" "umt5-xxl-encoder-Q4_K_M.gguf" "${sd_base_dir}/wan"
+            fi
+        else
+            log_info "  WAN VAE/encoder skipped (no WAN model selected or installed)."
         fi
 
         log_info ""
