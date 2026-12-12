@@ -1,150 +1,218 @@
-# Serveur IA domestique BC-250
+# Assistant BC-250
 
-**Un LLM MoE de 35B, la génération d'images/vidéos et un agent Discord sur un AMD BC-250 à 150 $**
-— Alpine Linux, OpenRC, llama.cpp (Vulkan), llama-swap, PreonStar (BCQ) en option.
+Un assistant IA local qui tourne sur un **AMD BC-250** (16 Go de mémoire unifiée,
+Vulkan/RADV) : chat, outils, mémoire à long terme, tâches planifiées, génération d'images et de
+vidéos, transcription audio, PDF/OCR et une interface **Discord ou Signal** — le tout sur la
+carte, sans cloud.
 
-> Autres langues : [English](Readme.md) · [Español](Readme.es.md) · [Deutsch](Readme.de.md)
-> Manuel complet en français : [Readme.fr.full.md](Readme.fr.full.md)
+> **Basé sur le travail BC-250 d'[akandr](https://github.com/akandr).** Ce dépôt est né de ce
+> projet et est désormais maintenu comme un assistant à part : les notes matérielles héritées,
+> les expérimentations Ollama et le catalogue de benchmarks ont été retirés de la documentation
+> volontairement. Ce qui suit décrit **cet** assistant.
+
+> Langues : [English](Readme.md) · [Español](Readme.es.md) · [Deutsch](Readme.de.md) · **Français**
 
 ---
 
 ## 1. Présentation
 
 Le BC-250 est une carte de minage autour de l'APU AMD Cyan Skillfish (Zen 2 + GFX1013, classe
-RDNA2, 16 Go de GDDR6 partagés entre CPU et GPU). Avec un BIOS communautaire, c'est une machine
-d'inférence bon marché et silencieuse. Ce dépôt installe et fait tourner :
+RDNA2, 16 Go de GDDR6 partagés entre CPU et GPU). Ce logiciel en fait un assistant auto-hébergé
+avec un point d'accès compatible OpenAI sur `:8080` et une interface de chat.
 
-- **llama.cpp** avec Vulkan, derrière **llama-swap** (un point d'accès compatible OpenAI sur `:8080`).
-- **PreonStar (p36)** — moteur C99/Vulkan séparé, en option, pour Qwen4-35B-A3B dans son propre
-  format **BCQ** : ~150K de contexte avec MTP et ~1 200 t/s de prefill sur cette carte.
-- **Agent Discord** (`queue-runner`) avec chat, outils, mémoire à long terme, jobs planifiés,
-  images/vidéos (stable-diffusion.cpp), audio Whisper et PDF/OCR.
-- **SearXNG** en local (option) pour les jobs de recherche.
+Il n'utilise **pas** Ollama. Le seul chemin d'inférence est :
 
-Mesures sur un BC-250 (40 CU, Vulkan, 15,2 Gio d'UMA) :
+```
+chat / jobs ──> llama-swap (:8080) ──> llama.cpp (Vulkan)
+                                   └─> PreonStar (option, BCQ)
+```
 
-| Modèle | Décodage | Prefill | Mémoire |
-|---|---:|---:|---|
-| Qwen3.8 27B dense (IQ3) | 17,2 t/s | 112 t/s | 9,7 Gio |
-| Gemma 4 12B (Q4) | 34,7 t/s | 320 t/s | 6,9 Gio |
-| Huihui Qwen3.6 35B-A3B (Q2_K) | 75,8 t/s | 567 t/s | 12,3 Gio |
-| PreonStar Qwen4 35B-A3B BCQ | 93–103 t/s (135–143 MTP) | ~1 222 t/s | 12,2 Gio |
+Le reste (prompts, outils, mémoire, planification) vit dans `queue-runner.py`.
 
-La mémoire est le mur : contexte, cache KV et poids se partagent les mêmes 15,2 Gio. L'installateur
-règle TTM (`pages_limit=4194304`), sans quoi rien de gros ne rentre.
+## 2. Fonctionnalités
 
-## 2. Prérequis
+- **Chat avec outils.** Le modèle exécute un ensemble borné de commandes `EXEC:` (fichiers,
+  recherche, mémoire, médias), propose des modifications de fichiers et des scripts, et demande
+  approbation.
+- **Mémoire à long terme.** Préférences, leçons et corrections persistent entre les sessions ;
+  le bot les résume pour économiser du contexte.
+- **Tâches planifiées.** `jobs.json` lance des scrapers, digests, moniteurs et analyses via
+  cron, avec timeouts, `only_if` et `dedupe`.
+- **Médias.** Images (stable-diffusion.cpp : Z-Image Turbo, Qwen-Image, HiDream, FLUX), vidéo
+  (WAN), agrandissement, audio (whisper.cpp) et PDF texte/OCR.
+- **Recherche.** Agent de recherche approfondie sur une instance locale de **SearXNG**.
+- **Deux interfaces.** Discord (commandes slash, boutons, fils, streaming) et **Signal** (texte
+  brut, mêmes jobs et rapports), ou les deux.
+- **Quatre langues.** Anglais, espagnol, allemand, français, choisies à l'installation.
+- **Trois modes.** assistant, smart et sleep, avec nettoyage automatique VRAM/RAM.
 
-- AMD BC-250 avec BIOS 40 CU (déverrouillage dans `cu-unlock/`), 16 Go d'UMA.
-- Alpine Linux (OpenRC) ou Arch/CachyOS/Fedora (systemd).
-- Vulkan fonctionnel (RADV). ROCm n'est **pas** utilisé : ~2× plus lent sur cette carte.
-- ~50 Go d'espace libre (les modèles dominent).
+## 3. Prérequis
 
-## 3. Installation
+- AMD BC-250, 16 Go UMA, Vulkan fonctionnel (RADV). ROCm n'est pas utilisé : ~2× plus lent ici.
+- Alpine Linux (OpenRC), ou Arch/CachyOS/Fedora (systemd).
+- ~50 Go libres pour les modèles.
+- TTM réglé à `pages_limit=4194304` (l'installateur le fait ; sinon les gros modèles ne
+  rentrent pas).
+
+## 4. Installation
 
 ```bash
 git clone <ce-depot> bc250-config
 cd bc250-config
 sudo ./install.sh install      # paquets, llama.cpp, llama-swap, services
-sudo ./install.sh configure    # jeton, modèles, langue, .env
-sudo ./install.sh configure-models   # uniquement le menu des modèles
+sudo ./install.sh configure    # langue, transport, jeton, modèles, .env
 ```
 
-`install.sh` est **uniquement en anglais**. Il détecte la distribution et crée des services OpenRC
-(Alpine) ou des units systemd (Arch/CachyOS/Fedora). Le relancer est sans danger : un `.env`
-existant est fusionné, jamais remplacé, et le menu ajoute à `config.yaml` au lieu de le réécrire.
-
-### Langue du bot
-
-Pendant `install`/`configure`, l'installateur demande :
+`install.sh` est **uniquement en anglais** et pose deux questions produit :
 
 ```
-Bot language (installer stays in English):
-    [1] English (en)
-    [2] Deutsch (de)
-    [3] Español (es)
-    [4] Français (fr)
+Bot language:     [1] English [2] Deutsch [3] Español [4] Français
+Chat transport:  [1] Discord [2] Signal [3] Both
 ```
 
-La réponse est stockée dans `BOT_LANG` (`/opt/netscan/.env`, défaut `en`). Elle choisit la langue
-de l'interface Discord (commandes, modes, état, erreurs) et demande au LLM de répondre et de
-rédiger les rapports dans cette langue. L'installateur reste en anglais.
-
-## 4. Modèles et moteurs
-
-Les modèles sont dans `/opt/llama-models` ; llama-swap les référence dans
-`/opt/llama-swap/config.yaml`. Le menu écrit `--port ${PORT}` pour chaque modèle (obligatoire :
-llama-server 0.7 utilise 9931 par défaut, alors que llama-swap proxifie vers `${PORT}`).
-
-Changez de modèle par son nom via l'API, ou modifiez `LLM_MODEL` dans `.env` puis redémarrez
-`queue-runner`. llama-swap décharge le modèle courant avant de charger le suivant : deux modèles
-ne tiennent pas ensemble dans 15,2 Gio.
-
-### PreonStar (option)
-
-PreonStar est un moteur à part, pas un fork de llama.cpp, et ne lit pas les GGUF quelconques. Il
-fait tourner Qwen4-35B-A3B au format **répertoire BCQ** (un fichier par expert plus une table
-n-gramme de 10,13 Gio mappée en mémoire), propose une variante non censurée (abliterated) et une
-variante de base, et s'enregistre comme un modèle llama-swap normal — le bot l'utilise tel quel.
+Commandes utiles :
 
 ```bash
-sudo ./install.sh preonstar           # moteur + modèle abliterated (~23 Go)
-sudo ./install.sh preonstar --base    # moteur + modèle de base
-sudo ./install.sh preonstar --no-download
+sudo ./install.sh configure-models   # uniquement le menu des modèles llama-swap
+sudo ./install.sh preonstar          # moteur PreonStar + Qwen4 BCQ (option)
+sudo ./install.sh sync               # met à jour scripts + locales, redémarre queue-runner
+sudo ./install.sh update             # pull + rebuild llama.cpp/llama-swap
+```
+
+## 5. Modèles
+
+Les GGUF vont dans `/opt/llama-models` ; le menu écrit une entrée par modèle dans
+`/opt/llama-swap/config.yaml` avec `--port ${PORT}`. Changez de modèle par nom via l'API, ou
+modifiez `LLM_MODEL` dans `.env` et redémarrez `queue-runner`. llama-swap décharge le modèle
+courant avant le suivant : deux modèles ne tiennent jamais ensemble dans 15,2 Gio.
+
+Mesuré sur un BC-250 (40 CU, Vulkan) :
+
+| Modèle | Décodage | Prefill | Poids |
+|---|---:|---:|---:|
+| Qwen3.8 27B dense (IQ3) | 17,2 t/s | 112 t/s | 9,7 Gio |
+| Gemma 4 12B (Q4) | 34,7 t/s | 320 t/s | 6,9 Gio |
+| Qwen3.6 35B-A3B MoE (Q2_K) | 75,8 t/s | 567 t/s | 12,3 Gio |
+| PreonStar Qwen4 35B-A3B BCQ | 93–103 t/s (135–143 avec MTP) | ~1 222 t/s | 12,2 Gio |
+
+### PreonStar (option, moteur séparé)
+
+PreonStar n'est **pas** un fork de llama.cpp et ne lit pas les GGUF quelconques. Il exécute
+Qwen4-35B-A3B au **format répertoire BCQ** (un fichier par expert plus une table n-gramme de
+10,13 Gio mappée en mémoire), et s'enregistre comme un modèle llama-swap normal.
+
+```bash
+sudo ./install.sh preonstar           # moteur + abliterated (non censuré)
+sudo ./install.sh preonstar --base    # moteur + variante de base
 preonstar-ctl status                  # moteur/modèle/service/mémoire
 preonstar-ctl solo                    # benchmark : arrête llama-swap, p36 sur :8080
 preonstar-ctl swap                    # retour à llama-swap
 ```
 
 Par défaut : `--ctx 153600` (150K), `-ctk q4_0 -ctv q4_0`, MTP 5. C'est la limite pratique avec
-MTP (~150–160K) ; sans MTP le modèle atteint ~192K. Logiciel alpha : vérifiez
-`preonstar-ctl status` avant de faire confiance à un build frais.
+MTP (~150–160K) ; sans MTP ~192K. Logiciel alpha.
 
-## 5. Modes
+## 6. Consommation RAM
 
-Changement par mot-clé ou `/modo` :
+La mémoire est partagée entre CPU et GPU. Au repos, **sans modèle chargé** :
+
+| Composant | RAM |
+|---|---:|
+| Base Alpine + `sshd` + réseau + OpenRC | 60–120 Mo |
+| `queue-runner` (Python + discord.py) | 120–220 Mo |
+| Proxy `llama-swap` (Go) | 25–50 Mo |
+| Conteneur SearXNG + podman/conmon | 160–220 Mo |
+| **Base avec SearXNG, Discord seul** | **~400–550 Mo** |
+| `signal-cli` (option) | +80–150 Mo natif · +250–400 Mo JVM |
+
+Le modèle est le vrai consommateur : 6,9–12,3 Gio de poids plus le cache KV. À 150K avec KV
+`q4_0`, cela fait ~0,75 Gio de plus. La table PLE de PreonStar (10,13 Gio) est un **mmap
+fichier** : elle compte comme page cache et se libère sous pression, pas une seconde copie.
+
+Le mode smart arrête SearXNG et vide les caches ; `dormir` arrête llama-swap. Le page cache est
+récupérable — ne lisez pas `free -m` comme « occupé ».
+
+Vérifications sur la carte :
+
+```bash
+ps -eo pid,rss,comm,args --sort=-rss | head -20
+podman stats --no-stream
+free -m
+```
+
+## 7. Modes
 
 | Mode | Comportement |
 |---|---|
-| **assistant** | Quotidien. Charge `LLM_MODEL`, les cron jobs tournent. |
-| **smart** (`intelligent`) | Mode programmation. Précharge `LLM_SMART_MODEL` et le garde en mémoire ; Discord en pause, cron jobs ignorés, modèle exposé sur `:8080`. |
-| **sleep** (`veille`) | Arrête llama-swap, libère la VRAM. Les cron jobs relancent le modèle au besoin. |
+| **assistant** | Quotidien. `LLM_MODEL` résident, cron et Discord actifs. |
+| **smart** | Mode programmation. Précharge `LLM_SMART_MODEL`, met Discord et cron en pause, arrête SearXNG (~160–220 Mo) et expose le modèle sur `:8080`. Le retour à assistant recharge le modèle léger et relance SearXNG s'il tournait. |
+| **sleep** | Arrête llama-swap, libère la VRAM. Les jobs le relancent au besoin. |
 
-`LLM_SMART_MODEL` est le modèle auquel vous avez donné le rôle `smart` dans le menu (llama.cpp,
-bee.cpp ou PreonStar — llama-swap s'en moque). Un couvre-feu à 01:00 bascule smart en veille
-(`SMART_MODE_CURFEW_HOUR`).
+Un couvre-feu à 01:00 passe smart en sleep (`SMART_MODE_CURFEW_HOUR`). Les mots-clés de mode
+fonctionnent dans les quatre langues ; sur Signal, `mode intelligent` / `mode assistant`
+fonctionnent aussi.
 
-## 6. Agent Discord
+## 8. Langues et commandes
 
-- Chat en streaming, appels d'outils (`EXEC: ...`), mémoire à long terme et leçons.
-- Les commandes slash suivent `BOT_LANG` : `/statut`, `/mode`, `/image`, `/recherche`,
-  `/oublier`, `/aide` (espagnol : `/estado`…, anglais : `/status`…, allemand : `/modus`…).
-- Jobs planifiés (`jobs.json`) : recherche d'emploi, musique, flux sécurité, digests, météo,
-  supervision système, etc. Rapports dans `latest-digest.md`.
-- Images/vidéos via stable-diffusion.cpp, audio via whisper.cpp, texte PDF + OCR.
+`BOT_LANG` choisit la langue de l'interface et celle dans laquelle le LLM écrit. Les commandes
+slash la suivent :
 
-Les jobs sont en pause hors des heures utiles (`USEFUL_HOURS_START`/`END`, 09:00–21:00 par défaut).
+| | English | Español | Deutsch | Français |
+|---|---|---|---|---|
+| État | `/status` | `/estado` | `/status` | `/statut` |
+| Mode | `/mode` | `/modo` | `/modus` | `/mode` |
+| Image | `/image` | `/imagen` | `/bild` | `/image` |
+| Recherche | `/research` | `/investigar` | `/recherche` | `/recherche` |
+| Oublier | `/forget` | `/olvidar` | `/vergessen` | `/oublier` |
+| Aide | `/help` | `/ayuda` | `/hilfe` | `/aide` |
+
+Changer de langue nécessite un redémarrage de `queue-runner` ; Discord resynchronise les
+commandes.
+
+## 9. Transports de chat
+
+### Discord
+
+Jeton et owner ID dans `.env`. Commandes slash, boutons d'approbation, fils et streaming.
 
 ### Signal (option)
 
-`CHAT_BACKEND=signal|both` bascule le chat sur un démon local `signal-cli`
-(appareil lié, JSON-RPC sur `127.0.0.1:7583`). Pas de commandes slash ni de boutons :
-les commandes deviennent du texte (`status`, `mode intelligent`, `help`, `aprobar <name>`),
-et la réponse arrive en un seul message. Jobs et rapports utilisent la même file.
+Utilise un démon local **`signal-cli`** (appareil lié, JSON-RPC sur `127.0.0.1:7583`).
+L'installateur crée le service mais ne lie pas le compte :
 
-## 7. API
+```bash
+signal-cli --data-dir /var/lib/signal-cli -a +VOTRE_NUMERO link -n bc250
+# scanner le QR depuis Signal > Appareils liés
+rc-service signal-cli start        # ou systemctl start signal-cli
+```
+
+Signal n'a ni commandes slash, ni boutons, ni fils, ni édition de messages. Les commandes
+deviennent du texte (`status`, `mode intelligent`, `help`, `forget <clé>`, `aprobar <nom>`),
+les approbations du texte, les réponses un seul message. Pièces jointes, jobs et rapports
+fonctionnent pareil.
+
+`CHAT_BACKEND=discord|signal|both`. En `both`, les rapports vont aux deux et chaque réponse
+reste sur son transport d'origine.
+
+## 10. Jobs et rapports
+
+Les jobs sont dans `/opt/netscan/data/jobs.json`. Un job peut écrire un digest Markdown
+(`latest-digest.md`) et le déclarer dans `report`, avec `only_if` et `dedupe` optionnels. Les
+rapports sont livrés à l'owner via le transport configuré. Les jobs sont en pause hors de
+`USEFUL_HOURS_START`/`END` (09:00–21:00) et pendant smart.
+
+## 11. API
+
+llama-swap est compatible OpenAI :
 
 ```bash
 curl http://localhost:8080/v1/models
 curl http://localhost:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"qwen4-35b-bcq-abliterated","messages":[{"role":"user","content":"hi"}]}'
+  -d '{"model":"qwen4-35b-bcq-abliterated","messages":[{"role":"user","content":"bonjour"}]}'
 ```
 
-En autonome (`preonstar-ctl solo`), PreonStar parle aussi Anthropic (`/v1/messages`) et Responses
-(`/v1/responses`).
-
-## 8. Exploitation
+## 12. Exploitation
 
 ```bash
 rc-service llama-swap status          # Alpine
@@ -152,28 +220,17 @@ rc-service queue-runner status
 tail -f /opt/netscan/data/queue-runner.log
 
 systemctl status llama-swap queue-runner   # Arch/Fedora
-
-sudo ./install.sh update              # pull + rebuild llama.cpp/llama-swap
-sudo ./install.sh switch-llama        # rebuild de llama.cpp depuis un autre fork
-sudo ./install.sh sync                # copie scripts + locales, redémarre queue-runner
 ```
 
 Si un service signale un arrêt échoué alors qu'il travaille encore :
 `rc-service llama-swap zap && rc-service llama-swap start`. Un « connection reset » de `sshd`
-pendant l'échange de clés est généralement une pression mémoire/un échec de fork, pas SSH.
+pendant l'échange de clés est généralement une pression mémoire/échec de fork, pas SSH.
 
-## 9. Documentation
+## 13. Crédits
 
-- [Readme.es.md](Readme.es.md) — manuel espagnol complet (matériel, BIOS, unlock CU, benchmarks,
-  catalogue de modèles). La référence la plus détaillée.
-- [Readme.md](Readme.md) — documentation principale en anglais.
-- [Readme.de.md](Readme.de.md) — guide rapide en allemand.
-- `cu-unlock/` — déverrouillage BIOS 40 CU.
-- `benchmarks/`, `rocm/` — scripts de mesure et notes.
-
-## 10. Crédits
-
-llama.cpp (ggml-org et forks), llama-swap (mostlygeek), stable-diffusion.cpp (leejet),
-whisper.cpp, SearXNG, et PreonStar/q36 (Trecto34/Ninnix). Les poids des modèles gardent leurs
-propres licences ; les variantes non censurées/abliterated relèvent du choix et de la
-responsabilité de l'utilisateur.
+- Né du projet BC-250 d'**[akandr](https://github.com/akandr)**. Merci pour le travail matériel
+  d'origine.
+- llama.cpp (ggml-org et forks), llama-swap (mostlygeek), stable-diffusion.cpp (leejet),
+  whisper.cpp, SearXNG, PreonStar/q36 (Trecto34/Ninnix), signal-cli (AsamK).
+- Les poids des modèles gardent leurs licences ; les variantes non censurées/abliterated
+  relèvent de la responsabilité de l'opérateur.
