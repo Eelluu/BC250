@@ -494,14 +494,15 @@ for line in lines:
         names = [x.strip().strip('"\'') for x in a.group(2).split(",") if x.strip()]
         keep = []
         for name in names:
-            if name in seen:
+            # llama-swap rejects alias == model ID; drop those and duplicates.
+            if name == current or name in seen:
                 removed += 1
                 continue
             seen.add(name)
             keep.append(name)
         if not keep:
-            keep = [current]
-            seen.add(current)
+            removed += 1
+            continue
         line = '%saliases: [%s]' % (a.group(1), ", ".join('"%s"' % n for n in keep))
     out.append(line)
 if removed:
@@ -518,7 +519,9 @@ add_preonstar_swap_model() {
     local key="$1" dir="$2" ctx="${3:-${PREONSTAR_CTX_DEFAULT}}"
     local mtp_n="${4:-5}" kv="${5:-q4_0}" prefill="${6:-1024}"
     local cfg="/opt/llama-swap/config.yaml"
-    local spec="" alias_list="\"${key}\""
+    # llama-swap rejects an alias equal to the model ID, so aliases are only
+    # extra names. The key itself is already callable.
+    local spec="" alias_list=""
     mkdir -p /opt/llama-swap
     [[ -s "$cfg" ]] || printf 'models:\n' > "$cfg"
     grep -qE '^models:' "$cfg" 2>/dev/null || printf 'models:\n' >> "$cfg"
@@ -543,12 +546,14 @@ add_preonstar_swap_model() {
     # canonical entry: giving them to every 64K/130K variant makes llama-swap see
     # the same alias on several models, which is invalid.
     if [[ "$key" == "qwen4-35b-bcq-abliterated" ]]; then
-        alias_list="\"${key}\", \"Qwen4-35B-A3B-abliterated-BCQ\", \"qwen4-bcq\""
+        alias_list="\"Qwen4-35B-A3B-abliterated-BCQ\", \"qwen4-bcq\""
     fi
+    local alias_line=""
+    [[ -n "$alias_list" ]] && alias_line="    aliases: [${alias_list}]"
 
     cat >> "$cfg" <<EOF
   ${key}:
-    aliases: [${alias_list}]
+${alias_line}
     cmd: ${PREONSTAR_DIR}/p36-server --vulkan -m ${dir} --ctx ${ctx}${spec} -ctk ${kv} -ctv ${kv} --prefill-chunk ${prefill} --host 127.0.0.1 --port \${PORT}
     checkEndpoint: /v1/models
     ttl: 600
