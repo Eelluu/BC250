@@ -424,11 +424,15 @@ Rules:
 - LLM-dependent jobs are intentionally paused during daytime hours (09:00-21:00) to keep the
   GPU free for chat; missing data from a job that runs at night is expected during the day.
 - Never invent components that are not in the data (queues, producers, dashboards, panels).
-- If every configured source is OK and services are up, answer HEALTHY with "No issues found."."""
+- If every configured source is OK and services are up, answer HEALTHY and write exactly
+  "No action needed." under Recommendations. Do not invent maintenance busywork."""
 
     try:
         raw = call_llm(system_prompt, "/nothink\n" + data_text, temperature=0.2)
         assessment = sanitize_llm_output(raw)
+        if not (assessment or "").strip():
+            log("  LLM assessment returned empty (check llama-swap/model env)")
+            return None
         log(f"  LLM assessment generated")
         return assessment
     except Exception as e:
