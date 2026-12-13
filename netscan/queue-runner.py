@@ -1241,13 +1241,41 @@ def discord_send_to_channel(channel, text):
 
 # Last image sent per conversation, so "edit it again" has a reference even when
 # the user does not attach/reply to the image. A copy is kept because the media
-# pipeline deletes its own output after sending it.
+# pipeline deletes its own output after sending it. It is persisted to disk
+# because a restart used to wipe the map: the next "ponle un marco" answered
+# "No reference image provided for editing".
 _LAST_IMAGE_BY_THREAD = {}
+_LAST_IMAGE_FILE = DATA_DIR / "last-images.json"
 
 
 def _thread_key(obj):
     channel = getattr(obj, "channel", obj)
     return str(getattr(channel, "id", channel))
+
+
+def _load_last_images():
+    """Restore the per-thread image pointers written before the last restart."""
+    global _LAST_IMAGE_BY_THREAD
+    try:
+        if _LAST_IMAGE_FILE.exists():
+            data = json.loads(_LAST_IMAGE_FILE.read_text(encoding="utf-8"))
+            _LAST_IMAGE_BY_THREAD = {
+                str(k): v for k, v in (data or {}).items()
+                if isinstance(v, str) and os.path.isfile(v)
+            }
+            if _LAST_IMAGE_BY_THREAD:
+                log(f"  Image memory: {len(_LAST_IMAGE_BY_THREAD)} thread(s) restored")
+    except Exception as e:
+        log(f"  Image memory load failed: {_exc_summary(e)}")
+
+
+def _save_last_images():
+    try:
+        _LAST_IMAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _LAST_IMAGE_FILE.write_text(
+            json.dumps(_LAST_IMAGE_BY_THREAD, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        log(f"  Image memory save failed: {_exc_summary(e)}")
 
 
 def _remember_image(obj, path):
@@ -1262,6 +1290,7 @@ def _remember_image(obj, path):
         if os.path.abspath(path) != os.path.abspath(dst):
             shutil.copy2(path, dst)
         _LAST_IMAGE_BY_THREAD[key] = dst
+        _save_last_images()
     except Exception as e:
         log(f"  image memory: {_exc_summary(e)}")
 
@@ -2209,7 +2238,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                             if not allow_sd:
                                 media_res = "🦞 GPU busy — cannot edit right now."
                             elif not attachment_path:
-                                media_res = "🦞 No reference image provided for editing."
+                                media_res = t("media.no_reference")
                             else:
                                 media_res = edit_image(cmd.replace("edit-image", "").strip(), attachment_path, msg_obj, thread_channel)
                         elif media_tool == "upscale-image":
@@ -2221,7 +2250,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                                 log("  upscale-image redirected to edit-image (retouch requested)")
                                 media_res = edit_image(user_text, attachment_path, msg_obj, thread_channel)
                             elif not attachment_path:
-                                media_res = "🦞 No image provided for upscaling."
+                                media_res = t("media.no_reference")
                             elif not allow_sd:
                                 media_res = "🦞 GPU busy — cannot upscale right now."
                             else:
@@ -4872,6 +4901,7 @@ def main():
     global _current_mode
     log(f"Starting Queue Runner v10 (Secure + Cron + {CHAT_BACKEND})")
     load_history()
+    _load_last_images()
     start_discord_bot()
     start_signal_bot()
     start_chat_worker()

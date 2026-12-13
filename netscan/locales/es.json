@@ -139,5 +139,6 @@
   "media.upscaled": "🔍 Escalada 4x",
   "media.image_upscaled": "¡Imagen escalada!",
   "media.video_sent": "¡Vídeo enviado!",
-  "media.upscale_failed": "🦞 El escalado falló."
+  "media.upscale_failed": "🦞 El escalado falló.",
+  "media.no_reference": "No tengo ninguna imagen con la que trabajar. Adjúntala o responde a una imagen que haya enviado."
 }

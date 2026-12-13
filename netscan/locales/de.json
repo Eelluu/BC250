@@ -139,5 +139,6 @@
   "media.upscaled": "🔍 4x hochskaliert",
   "media.image_upscaled": "Bild hochskaliert!",
   "media.video_sent": "Video gesendet!",
-  "media.upscale_failed": "🦞 Hochskalierung fehlgeschlagen."
+  "media.upscale_failed": "🦞 Hochskalierung fehlgeschlagen.",
+  "media.no_reference": "Ich habe kein Bild zum Bearbeiten. Hänge eines an oder antworte auf ein Bild, das ich gesendet habe."
 }

@@ -139,5 +139,6 @@
   "media.upscaled": "🔍 Agrandie 4x",
   "media.image_upscaled": "Image agrandie !",
   "media.video_sent": "Vidéo envoyée !",
-  "media.upscale_failed": "🦞 Échec de l'agrandissement."
+  "media.upscale_failed": "🦞 Échec de l'agrandissement.",
+  "media.no_reference": "Je n'ai aucune image à modifier. Joins-en une ou réponds à une image que j'ai envoyée."
 }

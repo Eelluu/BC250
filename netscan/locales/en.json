@@ -139,5 +139,6 @@
   "media.upscaled": "🔍 Upscaled 4x",
   "media.image_upscaled": "Image upscaled!",
   "media.video_sent": "Video sent!",
-  "media.upscale_failed": "🦞 Upscale failed."
+  "media.upscale_failed": "🦞 Upscale failed.",
+  "media.no_reference": "I have no image to work with. Attach one, or reply to an image I sent."
 }
