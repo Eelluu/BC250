@@ -335,52 +335,6 @@ def hash_indicator(text):
 
 # ── LLM Analysis ──────────────────────────────────────────────────────────
 
-def call_ollama(system_prompt, user_prompt, temperature=0.3, max_tokens=2000):
-    """Call Ollama for LLM analysis. Returns text or None."""
-    if "json" not in system_prompt.lower() and \
-            "regardless of the language of these instructions" not in system_prompt:
-        system_prompt = system_prompt + "\n\n" + language_directive()
-    # Health check
-    try:
-        with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=10) as r:
-            tags = json.loads(r.read())
-            models = [m["name"] for m in tags.get("models", [])]
-            if not any(OLLAMA_MODEL in m for m in models):
-                log(f"  Model {OLLAMA_MODEL} not available")
-                return None
-    except Exception as e:
-        log(f"  Ollama health check failed: {e}")
-        return None
-
-    payload = json.dumps({
-        "model": OLLAMA_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": "/nothink\n" + user_prompt},
-        ],
-        "stream": False,
-        "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": 24576},
-    }).encode()
-
-    req = urllib.request.Request(OLLAMA_CHAT, data=payload, headers={
-        "Content-Type": "application/json",
-    })
-    t0 = time.time()
-    try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            result = json.loads(resp.read())
-            content = result.get("message", {}).get("content", "")
-            elapsed = time.time() - t0
-            tokens = result.get("eval_count", len(content.split()))
-            tps = tokens / elapsed if elapsed > 0 else 0
-            log(f"  LLM: {elapsed:.0f}s, {tokens} tok ({tps:.1f} t/s)")
-            # Strip thinking/reasoning preamble (qwen3 sometimes leaks CoT)
-            content = _strip_thinking(content)
-            return content
-    except Exception as e:
-        log(f"  Ollama call failed: {e}")
-        return None
-
 
 def _strip_thinking(text):
     """Remove chain-of-thought reasoning and Chinese text from LLM output."""
@@ -970,12 +924,13 @@ def scan_hudson_rock(db):
     offset = int(stats.get("hudson_offset") or 0) % len(domain_list)
     batch_size = max(1, min(HUDSON_DOMAINS_PER_RUN, len(domain_list)))
     domains = [domain_list[(offset + i) % len(domain_list)] for i in range(batch_size)]
-    stats["hudson_offset"] = (offset + batch_size) % len(domain_list)
     log(f"  hudson_rock: checking {len(domains)}/{len(domain_list)} domains "
         f"(rotation from #{offset + 1})")
 
     consecutive_failures = 0
+    attempted = 0
     for idx, domain in enumerate(domains):
+        attempted += 1
         url = f"{HUDSON_ROCK_URL}?domain={domain}"
         data = fetch_json(url, timeout=30)
         if data is None:
@@ -1054,6 +1009,9 @@ def scan_hudson_rock(db):
 
         time.sleep(6)  # respect rate limits — Hudson Rock is generous but limited
 
+    # Advance only over the domains actually attempted, so a rate-limited run
+    # retries the skipped ones next time instead of jumping past them.
+    stats["hudson_offset"] = (offset + max(1, attempted)) % len(domain_list)
     log(f"  hudson_rock: {new_findings} new findings")
     return new_findings
 
