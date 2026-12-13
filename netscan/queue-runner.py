@@ -2764,6 +2764,13 @@ def _send_approval_embed(channel, embed, view):
         return _signal_backend.send(channel.chat_id, "\n\n".join(p for p in parts if p))
     if not _discord_bot: return False
     async def send():
+        # A View sent with a message is not automatically in the persistent
+        # store. Without add_view, clicking its buttons in the same process
+        # gives "application did not respond" after the 3 s interaction timeout.
+        try:
+            _discord_bot.add_view(view)
+        except Exception as e:
+            log(f"  Discord: add_view failed: {_exc_summary(e)}")
         await channel.send(embed=embed, view=view)
     future = asyncio.run_coroutine_threadsafe(send(), _discord_bot.loop)
     try: return future.result(timeout=15)
