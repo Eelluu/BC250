@@ -33,33 +33,37 @@ CJK_RE = re.compile(r'[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]')
 
 # Expected data sources and their max staleness (hours)
 # Data lives in subdirectories under DATA_DIR, e.g. data/career/, data/events/
+# `job` is the queue-runner job that produces the source. A source whose job is
+# not present in jobs.json belongs to another deployment/set of jobs and is
+# reported as NOT_CONFIGURED instead of MISSING, so the assessment does not
+# invent "restore the pipeline" work for jobs that were never installed here.
 EXPECTED_DATA = {
     # Scrape outputs (in subdirectories)
-    "career":        {"max_hours": 48, "pattern": "career/scan-*.json"},
-    "company":       {"max_hours": 72, "pattern": "careers/think/**/*.json"},
-    "academic":      {"max_hours": 72, "pattern": "academic/latest-*.json"},
-    "events":        {"max_hours": 72, "pattern": "events/events-*.json"},
-    "radio":         {"max_hours": 48, "pattern": "radio/radio-*.json"},
-    "patents":       {"max_hours": 72, "pattern": "patents/patents-*.json"},
-    "leaks":         {"max_hours": 48, "pattern": "leaks/leak-*.json"},
-    "sensors":       {"max_hours": 72, "pattern": "csi-sensors/latest-csi.json"},
-    "salary":        {"max_hours": 72, "pattern": "salary/salary-*.json"},
-    "car":           {"max_hours": 48, "pattern": "car-tracker/car-tracker-*.json"},
-    "home":          {"max_hours": 24, "pattern": "correlate/correlate-*.json"},
-    "weather":       {"max_hours": 24, "pattern": "think/note-weather-*.json"},
-    "news":          {"max_hours": 48, "pattern": "news/raw-news.json"},
-    "books":         {"max_hours": 168, "pattern": "think/note-publication-*.json"},
-    "city":          {"max_hours": 72, "pattern": "city/city-watch-*.json"},
-    "ha-journal":    {"max_hours": 48, "pattern": "ha-journal/raw-ha-data.json"},
-    "gpu":           {"max_hours": 48, "pattern": "gpu/gpu-*.csv"},
-    "market":        {"max_hours": 72, "pattern": "market/market-*.json"},
+    "career":        {"max_hours": 48, "pattern": "career/scan-*.json", "job": "career-scan"},
+    "company":       {"max_hours": 72, "pattern": "careers/think/**/*.json", "job": None},
+    "academic":      {"max_hours": 72, "pattern": "academic/latest-*.json", "job": None},
+    "events":        {"max_hours": 72, "pattern": "events/events-*.json", "job": None},
+    "radio":         {"max_hours": 48, "pattern": "radio/radio-*.json", "job": None},
+    "patents":       {"max_hours": 72, "pattern": "patents/patents-*.json", "job": None},
+    "leaks":         {"max_hours": 48, "pattern": "leaks/leak-*.json", "job": "leak-monitor"},
+    "sensors":       {"max_hours": 72, "pattern": "csi-sensors/latest-csi.json", "job": None},
+    "salary":        {"max_hours": 72, "pattern": "salary/salary-*.json", "job": "salary-tracker"},
+    "car":           {"max_hours": 48, "pattern": "car-tracker/car-tracker-*.json", "job": None},
+    "home":          {"max_hours": 24, "pattern": "correlate/correlate-*.json", "job": None},
+    "weather":       {"max_hours": 24, "pattern": "think/note-weather-*.json", "job": None},
+    "news":          {"max_hours": 48, "pattern": "news/raw-news.json", "job": None},
+    "books":         {"max_hours": 168, "pattern": "think/note-publication-*.json", "job": None},
+    "city":          {"max_hours": 72, "pattern": "city/city-watch-*.json", "job": None},
+    "ha-journal":    {"max_hours": 48, "pattern": "ha-journal/raw-ha-data.json", "job": None},
+    "gpu":           {"max_hours": 48, "pattern": "gpu/gpu-*.csv", "job": "gpu-monitor"},
+    "market":        {"max_hours": 72, "pattern": "market/market-*.json", "job": "market-think"},
     # Think notes (should appear from queue-runner)
-    "think/career":  {"max_hours": 72, "pattern": "think/note-career-*.json"},
-    "think/system":  {"max_hours": 72, "pattern": "think/note-system-*.json"},
-    "think/life":    {"max_hours": 72, "pattern": "think/note-life-*.json"},
-    "think/research":{"max_hours": 72, "pattern": "think/note-research-*.json"},
-    "think/home":    {"max_hours": 72, "pattern": "think/note-home-*.json"},
-    "think/trends":  {"max_hours": 72, "pattern": "think/note-trends-*.json"},
+    "think/career":  {"max_hours": 72, "pattern": "think/note-career-*.json", "job": "career-scan"},
+    "think/system":  {"max_hours": 72, "pattern": "think/note-system-*.json", "job": "system-think"},
+    "think/life":    {"max_hours": 72, "pattern": "think/note-life-*.json", "job": None},
+    "think/research":{"max_hours": 72, "pattern": "think/note-research-*.json", "job": None},
+    "think/home":    {"max_hours": 72, "pattern": "think/note-home-*.json", "job": None},
+    "think/trends":  {"max_hours": 72, "pattern": "think/note-trends-*.json", "job": None},
 }
 
 # Expected HTML dashboard pages
@@ -76,15 +80,49 @@ def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
 
-def check_data_freshness():
-    """Check all expected data directories for freshness."""
+def load_jobs():
+    """Return {job_name: job_dict} from jobs.json (empty dict if unavailable)."""
+    jobs_file = Path("/opt/netscan/data/jobs.json")
+    try:
+        raw = json.loads(jobs_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    jobs = raw.get("jobs", raw) if isinstance(raw, dict) else raw
+    if isinstance(jobs, dict):
+        jobs = list(jobs.values())
+    out = {}
+    for job in jobs or []:
+        if isinstance(job, dict) and job.get("name"):
+            out[job["name"]] = job
+    return out
+
+
+def check_data_freshness(jobs=None):
+    """Check all expected data directories for freshness.
+
+    Only sources that have a producer job installed here are graded. The rest
+    are NOT_CONFIGURED: adding them to the "missing" count made every health
+    report claim 75% of the data pipeline was broken.
+    """
     log("═══ Data Freshness Check ═══")
+    jobs = load_jobs() if jobs is None else jobs
     results = {}
     now = datetime.now()
 
     for name, spec in EXPECTED_DATA.items():
         max_hours = spec["max_hours"]
         pattern = spec["pattern"]
+        producer = spec.get("job")
+        if producer is None or producer not in jobs:
+            results[name] = {
+                "status": "NOT_CONFIGURED",
+                "age_hours": -1,
+                "max_hours": max_hours,
+                "newest_file": None,
+                "file_count": 0,
+                "job": producer,
+            }
+            continue
 
         # Find matching files
         files = sorted(DATA_DIR.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -109,6 +147,7 @@ def check_data_freshness():
             "max_hours": max_hours,
             "newest_file": str(newest.name) if newest else None,
             "file_count": len(files),
+            "job": producer,
         }
 
         icon = {"OK": "✓", "STALE": "⚠", "MISSING": "✗"}[status]
@@ -118,6 +157,13 @@ def check_data_freshness():
             log(f"  {icon} {name}: STALE — {age_hours:.0f}h old (max {max_hours}h), {len(files)} files")
         else:
             log(f"  {icon} {name}: MISSING — no files matching {pattern}")
+
+    skipped = [k for k, v in results.items() if v["status"] == "NOT_CONFIGURED"]
+    if skipped:
+        log(f"  · {len(skipped)} source(s) not configured in this deployment (ignored): "
+            f"{', '.join(sorted(skipped))}")
+
+    return results
 
     return results
 
@@ -315,9 +361,13 @@ def check_services():
     return results
 
 
-def generate_llm_assessment(data_results, dashboard_results, chinese_results, job_results, service_results):
+def generate_llm_assessment(data_results, dashboard_results, chinese_results, job_results, service_results, jobs=None):
     """Use centralized LLM to generate an overall health assessment."""
     log("\n═══ Generating LLM Health Assessment ═══")
+    jobs = load_jobs() if jobs is None else jobs
+
+    configured = {k: v for k, v in data_results.items() if v["status"] != "NOT_CONFIGURED"}
+    not_configured = [k for k, v in data_results.items() if v["status"] == "NOT_CONFIGURED"]
 
     # Build summary for LLM
     summary_parts = ["## BC-250 System Health Data\n"]
@@ -327,17 +377,31 @@ def generate_llm_assessment(data_results, dashboard_results, chinese_results, jo
     for svc, status in service_results.items():
         summary_parts.append(f"- {svc}: {status}")
 
-    # Data freshness
-    summary_parts.append("\n### Data Freshness")
-    ok_count = sum(1 for v in data_results.values() if v["status"] == "OK")
-    stale_count = sum(1 for v in data_results.values() if v["status"] == "STALE")
-    missing_count = sum(1 for v in data_results.values() if v["status"] == "MISSING")
-    summary_parts.append(f"OK: {ok_count}, Stale: {stale_count}, Missing: {missing_count}")
+    # Data freshness — only sources that this deployment actually produces
+    summary_parts.append("\n### Data Freshness (configured sources only)")
+    ok_count = sum(1 for v in configured.values() if v["status"] == "OK")
+    stale_count = sum(1 for v in configured.values() if v["status"] == "STALE")
+    missing_count = sum(1 for v in configured.values() if v["status"] == "MISSING")
+    summary_parts.append(
+        f"Configured: {len(configured)} — OK: {ok_count}, Stale: {stale_count}, Missing: {missing_count}")
+    for name, v in sorted(configured.items()):
+        age = f"{v['age_hours']:.0f}h" if v["age_hours"] >= 0 else "never"
+        summary_parts.append(
+            f"- {name} ({v.get('job') or 'no job'}): {v['status']}, newest {age}, max {v['max_hours']}h")
+    if not_configured:
+        summary_parts.append(
+            f"\nNot configured in this deployment ({len(not_configured)}): "
+            f"{', '.join(sorted(not_configured))}")
 
-    # Dashboard
-    summary_parts.append("\n### Dashboard Pages")
-    d_ok = sum(1 for v in dashboard_results.values() if v["status"] == "OK")
-    summary_parts.append(f"OK: {d_ok}/{len(dashboard_results)}")
+    # Installed jobs
+    summary_parts.append("\n### Installed jobs")
+    for name, job in sorted(jobs.items()):
+        summary_parts.append(f"- {name}: schedule '{job.get('schedule', '?')}', "
+                             f"enabled={job.get('enabled', True)}")
+
+    # Dashboard is legacy static HTML with no web server serving it
+    summary_parts.append("\n### Dashboard")
+    summary_parts.append("Legacy static pages from an older deployment; no web server serves them. Ignore.")
 
     data_text = "\n".join(summary_parts)
 
@@ -350,7 +414,17 @@ Brief one-line summary.
 - List each issue with severity and recommended action
 
 ### Recommendations
-- Prioritized list of actions to improve system health"""
+- Prioritized list of actions to improve system health
+
+Rules:
+- Only judge the CONFIGURED sources listed under "Data Freshness". Sources under
+  "Not configured in this deployment" have no producer job and must NOT be
+  reported as failures or as missing pipelines; at most mention the count once as INFO.
+- Recommend actions on the real job names from "Installed jobs" (e.g. rerun one, check its log).
+- LLM-dependent jobs are intentionally paused during daytime hours (09:00-21:00) to keep the
+  GPU free for chat; missing data from a job that runs at night is expected during the day.
+- Never invent components that are not in the data (queues, producers, dashboards, panels).
+- If every configured source is OK and services are up, answer HEALTHY with "No issues found."."""
 
     try:
         raw = call_llm(system_prompt, "/nothink\n" + data_text, temperature=0.2)
@@ -435,8 +509,9 @@ def main():
         return
 
     # Run all checks
+    jobs = load_jobs()
     service_results = check_services()
-    data_results = check_data_freshness()
+    data_results = check_data_freshness(jobs)
     dashboard_results = check_dashboard_freshness()
     chinese_results = check_chinese_contamination()
     job_results = check_queue_runner_jobs()
@@ -445,7 +520,7 @@ def main():
     assessment = None
     if not quick:
         assessment = generate_llm_assessment(
-            data_results, dashboard_results, chinese_results, job_results, service_results
+            data_results, dashboard_results, chinese_results, job_results, service_results, jobs
         )
 
     # Save report
@@ -455,13 +530,14 @@ def main():
 
     # Print summary
     log("\n═══ Summary ═══")
-    ok = sum(1 for v in data_results.values() if v["status"] == "OK")
-    total = len(data_results)
-    log(f"  Data: {ok}/{total} OK")
+    configured = {k: v for k, v in data_results.items() if v["status"] != "NOT_CONFIGURED"}
+    ok = sum(1 for v in configured.values() if v["status"] == "OK")
+    log(f"  Data: {ok}/{len(configured)} configured sources OK "
+        f"({len(data_results) - len(configured)} not configured here)")
 
     d_ok = sum(1 for v in dashboard_results.values() if v["status"] == "OK")
     d_total = len(dashboard_results)
-    log(f"  Dashboard: {d_ok}/{d_total} OK")
+    log(f"  Dashboard (legacy): {d_ok}/{d_total} pages present")
 
     log(f"  Chinese contamination: {chinese_results.get('contaminated', 0)} files")
     log(f"  Jobs: {job_results.get('total', 0)} total, {job_results.get('unique_names', 0)} unique")

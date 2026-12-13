@@ -272,7 +272,7 @@ def fetch_url(url, timeout=30, headers=None, use_tor=False):
             charset = resp.headers.get_content_charset() or "utf-8"
             return data.decode(charset, errors="replace")
     except Exception as e:
-        log(f"  fetch error {url[:80]}: {e}")
+        log(f"  fetch error {url[:200]}: {e}")
         return None
 
 
@@ -957,15 +957,29 @@ def scan_hudson_rock(db):
     """Check Hudson Rock for infostealer-stolen credentials on Polish domains."""
     log("🕵 Scanning Hudson Rock infostealer data...")
     new_findings = 0
+    domains = list(PL_WATCH_DOMAINS)
+    consecutive_failures = 0
 
-    for domain in PL_WATCH_DOMAINS:
+    for idx, domain in enumerate(domains):
         url = f"{HUDSON_ROCK_URL}?domain={domain}"
-        data = fetch_json(url, timeout=60)
+        data = fetch_json(url, timeout=30)
         if data is None:
-            time.sleep(10)
-            data = fetch_json(url, timeout=60)  # retry once
+            consecutive_failures += 1
+            # The API answers 503/429 for the whole host, not per domain.
+            # Retrying 26 domains burns ~10 minutes for nothing, so give up
+            # after two consecutive failures and say so in one line.
+            if consecutive_failures >= 2:
+                log(f"  hudson_rock: API unavailable — skipping remaining "
+                    f"{len(domains) - idx} domain(s)")
+                break
+            time.sleep(5)
+            data = fetch_json(url, timeout=30)
+            if data is None:
+                continue
+        consecutive_failures = 0
+
         if not data or not isinstance(data, dict):
-            time.sleep(3)
+            time.sleep(2)
             continue
 
         total = data.get("total", 0)
@@ -1285,7 +1299,7 @@ def scan_cracked(db):
     base = "https://cracked.sh"
     html = fetch_url(f"{base}/", timeout=30)
     if not html:
-        log("  Cracked.sh: failed to fetch homepage")
+        log("  Cracked.sh: unreachable (blocked or reset by peer) — skipping")
         return 0
 
     # Extract all Thread- links from homepage
@@ -1720,6 +1734,7 @@ def run_full_scan():
     total_new = 0
 
     # ── Run all sources ──
+    source_status = []
     scanners = [
         ("ransomware.live", scan_ransomware_live),
         ("ransomlook.io", scan_ransomlook),
@@ -1735,11 +1750,17 @@ def run_full_scan():
     ]
 
     for name, scanner in scanners:
+        started = time.time()
         try:
             n = scanner(db)
             total_new += n
+            source_status.append({"source": name, "status": "ok", "new": n,
+                                  "seconds": round(time.time() - started, 1)})
         except Exception as e:
             log(f"  ✗ {name} scanner error: {e}")
+            source_status.append({"source": name, "status": "error",
+                                  "error": str(e)[:200],
+                                  "seconds": round(time.time() - started, 1)})
 
     # ── LLM Analysis ──
     analysis = ""
@@ -1754,7 +1775,9 @@ def run_full_scan():
         "timestamp": datetime.now().isoformat(),
         "new_findings": total_new,
         "total_findings": len(db["findings"]),
-        "sources_ok": len(scanners),
+        "sources_ok": sum(1 for s in source_status if s["status"] == "ok"),
+        "sources_run": len(scanners),
+        "sources": source_status,
     })
     db["stats"]["last_run"] = datetime.now().isoformat()
     db["stats"]["total_findings"] = len(db["findings"])
