@@ -184,6 +184,10 @@ HIBP_BREACHES_URL = "https://haveibeenpwned.com/api/v3/breaches"
 
 # ── Hudson Rock — infostealer exposure for Polish domains ──────────────────
 HUDSON_ROCK_URL = "https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-domain"
+# The API 503s after a few requests, so only a slice of the domain list is
+# checked per run and the next run continues where this one stopped.
+HUDSON_DOMAINS_PER_RUN = int(os.environ.get("HUDSON_DOMAINS_PER_RUN", "6"))
+HUDSON_BACKOFF_S = int(os.environ.get("HUDSON_BACKOFF_S", "25"))
 
 # Polish domains to check for stolen credentials (infostealers)
 PL_WATCH_DOMAINS = [
@@ -954,32 +958,44 @@ def scan_hibp_breaches(db):
 # ══════════════════════════════════════════════════════════════════════════
 
 def scan_hudson_rock(db):
-    """Check Hudson Rock for infostealer-stolen credentials on Polish domains."""
+    """Check Hudson Rock for infostealer-stolen credentials on Polish domains.
+
+    The public API rate-limits aggressively (503 after a handful of requests),
+    so each run covers a rotating slice of the domain list instead of all 26.
+    """
     log("🕵 Scanning Hudson Rock infostealer data...")
     new_findings = 0
-    domains = list(PL_WATCH_DOMAINS)
-    consecutive_failures = 0
+    domain_list = list(PL_WATCH_DOMAINS)
+    stats = db.setdefault("stats", {})
+    offset = int(stats.get("hudson_offset") or 0) % len(domain_list)
+    batch_size = max(1, min(HUDSON_DOMAINS_PER_RUN, len(domain_list)))
+    domains = [domain_list[(offset + i) % len(domain_list)] for i in range(batch_size)]
+    stats["hudson_offset"] = (offset + batch_size) % len(domain_list)
+    log(f"  hudson_rock: checking {len(domains)}/{len(domain_list)} domains "
+        f"(rotation from #{offset + 1})")
 
+    consecutive_failures = 0
     for idx, domain in enumerate(domains):
         url = f"{HUDSON_ROCK_URL}?domain={domain}"
         data = fetch_json(url, timeout=30)
         if data is None:
+            # 503 here means the host is rate-limiting, not that the domain is
+            # gone: back off once, then give up instead of hammering the rest.
             consecutive_failures += 1
-            # The API answers 503/429 for the whole host, not per domain.
-            # Retrying 26 domains burns ~10 minutes for nothing, so give up
-            # after two consecutive failures and say so in one line.
             if consecutive_failures >= 2:
-                log(f"  hudson_rock: API unavailable — skipping remaining "
-                    f"{len(domains) - idx} domain(s)")
+                log(f"  hudson_rock: API unavailable — stopping after "
+                    f"{len(domains) - idx} pending domain(s), next run continues "
+                    f"the rotation")
                 break
-            time.sleep(5)
+            log(f"  hudson_rock: backing off {HUDSON_BACKOFF_S}s before retry")
+            time.sleep(HUDSON_BACKOFF_S)
             data = fetch_json(url, timeout=30)
             if data is None:
                 continue
         consecutive_failures = 0
 
         if not data or not isinstance(data, dict):
-            time.sleep(2)
+            time.sleep(3)
             continue
 
         total = data.get("total", 0)
@@ -1036,7 +1052,7 @@ def scan_hudson_rock(db):
             log(f"  ⚠ NEW: {domain}: {total:,} stolen creds "
                 f"({employees} emp, {users:,} users)")
 
-        time.sleep(4)  # respect rate limits — Hudson Rock is generous but limited
+        time.sleep(6)  # respect rate limits — Hudson Rock is generous but limited
 
     log(f"  hudson_rock: {new_findings} new findings")
     return new_findings
