@@ -4075,7 +4075,7 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
             log("  Upscaling 4x with ESRGAN...")
             upscale_start = time.time()
             up_proc = subprocess.run([
-                SD_CLI, "--upscale-model", SD_ESRGAN_MODEL,
+                SD_CLI, "-M", "upscale", "--upscale-model", SD_ESRGAN_MODEL,
                 "--upscale-repeats", "1",
                 "-i", SD_OUTPUT_PATH, "-o", upscaled_path
             ], capture_output=True, text=True, timeout=SD_UPSCALE_TIMEOUT_S)
@@ -4145,7 +4145,7 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
             log("  Upscaling 4x with ESRGAN...")
             upscale_start = time.time()
             up_proc = subprocess.run([
-                SD_CLI, "--upscale-model", SD_ESRGAN_MODEL,
+                SD_CLI, "-M", "upscale", "--upscale-model", SD_ESRGAN_MODEL,
                 "--upscale-repeats", "1",
                 "-i", SD_OUTPUT_PATH, "-o", upscaled_path
             ], capture_output=True, text=True, timeout=SD_UPSCALE_TIMEOUT_S)
@@ -4244,7 +4244,7 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
             log("  Upscaling 4x with ESRGAN...")
             upscale_start = time.time()
             up_proc = subprocess.run([
-                SD_CLI, "--upscale-model", SD_ESRGAN_MODEL,
+                SD_CLI, "-M", "upscale", "--upscale-model", SD_ESRGAN_MODEL,
                 "--upscale-repeats", "1",
                 "-i", SD_OUTPUT_PATH, "-o", upscaled_path
             ], capture_output=True, text=True, timeout=SD_UPSCALE_TIMEOUT_S)
@@ -4349,7 +4349,7 @@ def generate_and_send_image(prompt, msg_obj=None, thread_channel=None, model=Non
         log("  Upscaling 4x with ESRGAN...")
         upscale_start = time.time()
         up_proc = subprocess.run([
-            SD_CLI, "--upscale-model", SD_ESRGAN_MODEL,
+            SD_CLI, "-M", "upscale", "--upscale-model", SD_ESRGAN_MODEL,
             "--upscale-repeats", "1",
             "-i", SD_OUTPUT_PATH, "-o", upscaled_path
         ], capture_output=True, text=True, timeout=SD_UPSCALE_TIMEOUT_S)
@@ -4636,7 +4636,7 @@ def upscale_image(image_path, msg_obj=None, thread_channel=None):
     log("  Upscaling with ESRGAN...")
     start = time.time()
     up_proc = subprocess.run([
-        SD_CLI, "--upscale-model", SD_ESRGAN_MODEL,
+        SD_CLI, "-M", "upscale", "--upscale-model", SD_ESRGAN_MODEL,
         "--upscale-repeats", "1",
         "-i", image_path, "-o", upscaled_path
     ], capture_output=True, text=True, timeout=SD_UPSCALE_TIMEOUT_S)
@@ -4647,15 +4647,17 @@ def upscale_image(image_path, msg_obj=None, thread_channel=None):
             discord_send_file_to_channel(thread_channel, t("media.upscaled"), upscaled_path)
         elif msg_obj:
             discord_send_attachment(msg_obj, t("media.upscaled"), upscaled_path)
+        ok = True
     else:
-        log(f"  Upscale failed: {up_proc.stderr[:200]}")
+        log(f"  Upscale failed: {(up_proc.stderr or up_proc.stdout)[:300]}")
+        ok = False
     log("  Restarting llama-swap...")
     subprocess.run(["rc-service", "llama-swap", "start"])
     wait_for_llm()
     try:
         if os.path.exists(upscaled_path): os.remove(upscaled_path)
     except Exception: pass
-    return t("media.image_upscaled") if (up_proc.returncode == 0 and os.path.exists(upscaled_path)) else t("media.upscale_failed")
+    return t("media.image_upscaled") if ok else t("media.upscale_failed")
 
 
 def generate_video(prompt, msg_obj=None, thread_channel=None, input_image=None):
