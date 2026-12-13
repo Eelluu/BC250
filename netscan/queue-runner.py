@@ -1272,12 +1272,37 @@ _EDIT_WORDS = (
     "agrega", "agregar", "quita", "quitar", "ponle", "poner", "pongas",
     "haz", "hacer", "hazlo", "hazle",
     "make", "change", "add", "remove",
+    # Geometric/quality transforms are media actions too: without these the
+    # image shortcut answered with a vision description instead of running
+    # upscale-image ("amplía esta imagen" -> a lecture about block diagrams).
+    "escala", "escalar", "escalado", "amplía", "amplia", "ampliar", "ampliación",
+    "aumenta", "aumentar", "resolución", "resolucion", "nítida", "nitida",
+    "upscale", "enlarge", "bigger", "resize", "4x", "2x", "8x",
 )
 
 
 def _looks_like_edit(text):
     low = (text or "").lower()
     return any(word in low for word in _EDIT_WORDS)
+
+
+_UPSCALE_WORDS = (
+    "escala", "escalar", "escalado", "escalala", "escala", "upscale", "enlarge",
+    "amplía", "amplia", "ampliar", "ampliacion", "ampliación", "aumenta", "aumentar",
+    "resolucion", "resolución", "nítida", "nitida", "más grande", "mas grande",
+    "4x", "2x", "8x", "bigger", "higher resolution", "more resolution",
+)
+
+
+def _looks_like_upscale(text):
+    """True for pure enlargement requests (no other retouch involved)."""
+    low = (text or "").lower()
+    if not any(w in low for w in _UPSCALE_WORDS):
+        return False
+    # "amplía y añádele un sombrero" must go to the editor, not the upscaler.
+    retouch = ("añade", "anade", "agrega", "quita", "ponle", "cambia", "edita",
+               "retoca", "add ", "remove", "change", "edit")
+    return not any(w in low for w in retouch)
 
 
 def discord_send_attachment(msg_obj, text, path):
@@ -3599,6 +3624,16 @@ def process_discord_chat(tag=None):
                 else:
                     discord_send_to_channel(thread_channel, "🎤 Could not transcribe audio. Is whisper.cpp installed?")
                     continue
+            # "escala/amplía esto 4x" with an image is a fixed operation: run it
+            # directly instead of hoping the model emits EXEC: upscale-image
+            # (it answered with a PIL snippet / a vision lecture instead).
+            if att_path and sd_ok and _looks_like_upscale(msg['text']):
+                res = upscale_image(att_path, msg['reply_to'], thread_channel)
+                if res:
+                    discord_send_to_channel(thread_channel, res)
+                if att_path and not fallback_ref:
+                    _remove_tmp_files([att_path])
+                continue
             if att_path and msg['text'] and not _looks_like_edit(msg['text']):
                 res = analyze_image_with_vision(att_path, msg['text'])
                 if res:
