@@ -1287,22 +1287,40 @@ def _looks_like_edit(text):
 
 
 _UPSCALE_WORDS = (
-    "escala", "escalar", "escalado", "escalala", "escala", "upscale", "enlarge",
+    "escala", "escalar", "escalado", "upscale", "enlarge",
     "amplía", "amplia", "ampliar", "ampliacion", "ampliación", "aumenta", "aumentar",
     "resolucion", "resolución", "nítida", "nitida", "más grande", "mas grande",
     "4x", "2x", "8x", "bigger", "higher resolution", "more resolution",
 )
 
+# Words that make an enlargement request unambiguous: either an explicit size
+# or an explicit reference to the picture.
+_UPSCALE_SIZE_MARKERS = ("4x", "2x", "8x", "resolucion", "resolución", "upscale")
+_UPSCALE_IMAGE_NOUNS = ("imagen", "foto", "figura", "gráfico", "grafico",
+                        "diagrama", "captura", "png", "jpg", "dibujo")
+
 
 def _looks_like_upscale(text):
-    """True for pure enlargement requests (no other retouch involved)."""
+    """True for pure enlargement requests (no other retouch involved).
+
+    'amplía la explicación' with a picture attached must NOT upscale it, so an
+    ambiguous verb alone is not enough: there has to be a size marker or a word
+    that refers to the image itself.
+    """
     low = (text or "").lower()
     if not any(w in low for w in _UPSCALE_WORDS):
         return False
     # "amplía y añádele un sombrero" must go to the editor, not the upscaler.
     retouch = ("añade", "anade", "agrega", "quita", "ponle", "cambia", "edita",
                "retoca", "add ", "remove", "change", "edit")
-    return not any(w in low for w in retouch)
+    if any(w in low for w in retouch):
+        return False
+    if any(w in low for w in _UPSCALE_SIZE_MARKERS):
+        return True
+    if any(w in low for w in _UPSCALE_IMAGE_NOUNS):
+        return True
+    # Ambiguous verb (amplía/ampliar) without a size or an image reference.
+    return not any(w in low for w in ("amplía", "amplia", "ampliar"))
 
 
 def discord_send_attachment(msg_obj, text, path):
