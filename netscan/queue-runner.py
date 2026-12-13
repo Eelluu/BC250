@@ -2109,7 +2109,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
             "  SEARCH: python3 /opt/netscan/web_search.py \"<query>\" (local SearXNG, results already formatted), curl <url> (no writing to disk: -o/-O are blocked)\n"
             "  MEMORY: save-memory <k> <v>, forget-memory <k>, list-memory, add-lesson <text>, add-correction <wrong> -> <correct>\n"
             "  SKILLS: add-function <name> \"desc\" \"cmd\", remove-function <name>, list-functions\n"
-            "  SCRIPTS: propose-script \"summary\" \"why\" <code> — owner approves via Discord buttons. If the owner asks you to create/propose a script or tool, use this instead of pasting code in the chat; never dump long code blocks in a reply.\n"
+            "  SCRIPTS: propose-script \"summary\" \"why\" <code> — owner approves via Discord buttons. If the owner asks you to create/propose a script or tool, use this instead of pasting code in the chat; never dump long code blocks in a reply. Python or bash: start the code with the shebang (#!/usr/bin/env python3 or #!/bin/sh) and keep it under ~120 lines.\n"
             "  EDIT: edit-file <path> — propose file edits. Owner approves via Discord buttons.\n"
             "    Two formats:\n"
             "    • SEARCH/REPLACE (surgical):\n"
@@ -2753,14 +2753,18 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
             skills_dir = Path("/opt/netscan/skills")
             try:
                 skills_dir.mkdir(parents=True, exist_ok=True)
-                approved_path = skills_dir / f"{script_name}.py"
+                runtime = info.get("runtime", "python3")
+                ext = info.get("ext", ".py")
+                approved_path = skills_dir / f"{script_name}{ext}"
                 approved_path.write_text(info["code"], encoding='utf-8')
+                if runtime == "bash":
+                    approved_path.chmod(0o755)
                 registry = _get_functions()
                 registry["functions"] = [f for f in registry["functions"] if f["name"] != script_name]
                 registry["functions"].append({
                     "name": script_name,
                     "description": info["summary"],
-                    "command": f"python3 {approved_path}",
+                    "command": f"{runtime} {approved_path}",
                 })
                 _save_functions(registry)
             except Exception as e:
@@ -3104,14 +3108,39 @@ def _handle_script_proposal(code, summary, why, channel):
     if not safe_name:
         safe_name = f"script_{int(time.time())}"
 
-    # Validate Python syntax before saving
-    try:
-        compile(code, '<propose>', 'exec')
-    except SyntaxError as e:
-        return f"Script has syntax error: {e}. Fix the code and try again."
+    # The model proposes bash as often as Python. Validating everything with
+    # compile() rejected every shell script with "syntax error", so detect the
+    # shebang first and check shell scripts with `bash -n` instead.
+    code = code.strip()
+    first_line = code.splitlines()[0].strip() if code else ""
+    is_shell = first_line.startswith("#!") and any(
+        s in first_line for s in ("bash", "sh", "ksh", "dash"))
+    runtime = "bash" if is_shell else "python3"
+    ext = ".sh" if is_shell else ".py"
+
+    if is_shell:
+        PENDING_SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+        check_path = PENDING_SCRIPTS_DIR / f".syntax-{safe_name}.sh"
+        try:
+            check_path.write_text(code, encoding="utf-8")
+            check = subprocess.run(["bash", "-n", str(check_path)],
+                                   capture_output=True, text=True, timeout=15)
+            if check.returncode != 0:
+                return (f"Script has syntax error: {check.stderr.strip()[:400]}. "
+                        f"Fix the code and try again.")
+        finally:
+            try:
+                check_path.unlink()
+            except Exception:
+                pass
+    else:
+        try:
+            compile(code, '<propose>', 'exec')
+        except SyntaxError as e:
+            return f"Script has syntax error: {e}. Fix the code and try again."
 
     PENDING_SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
-    pending_path = PENDING_SCRIPTS_DIR / f"{safe_name}.py"
+    pending_path = PENDING_SCRIPTS_DIR / f"{safe_name}{ext}"
     pending_path.write_text(code, encoding='utf-8')
 
     # Store in memory for approval
@@ -3121,6 +3150,8 @@ def _handle_script_proposal(code, summary, why, channel):
         "why": why,
         "channel": channel,
         "path": str(pending_path),
+        "runtime": runtime,
+        "ext": ext,
         "timestamp": datetime.now().isoformat(),
     }
 
@@ -3136,7 +3167,7 @@ def _handle_script_proposal(code, summary, why, channel):
     )
     embed.add_field(
         name=t("approval.field_code"),
-        value=f"```python\n{code[:1000]}{'...(truncated)' if len(code) > 1000 else ''}\n```",
+        value=f"```{'bash' if is_shell else 'python'}\n{code[:1000]}{'...(truncated)' if len(code) > 1000 else ''}\n```",
         inline=False,
     )
     embed.set_footer(text=t("approval.footer_script"))
