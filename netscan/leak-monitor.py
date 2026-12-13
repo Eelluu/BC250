@@ -47,7 +47,6 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 from llm_sanitize import sanitize_llm_output, call_llm
-from i18n import language_directive
 
 # ── Config ─────────────────────────────────────────────────────────────────
 
