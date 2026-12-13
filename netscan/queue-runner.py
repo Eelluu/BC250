@@ -2456,9 +2456,13 @@ def _try_whisper_transcribe(wav_path, prompt=""):
             "-m", WHISPER_MODEL,
             "-f", wav_path,
             "-t", str(WHISPER_THREADS),
+            "-nt",           # no timestamps: they are noise in the LLM context
             "--no-prints"
         ], capture_output=True, text=True, timeout=120)
         transcription = whisper_out.stdout.strip()
+        # Some builds still emit "[00:00:00.000 --> 00:00:11.000]" prefixes.
+        transcription = re.sub(r"\[\d{2}:\d{2}:\d{2}\.\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}\.\d{3}\]\s*",
+                               "", transcription).strip()
         if not transcription:
             log("  Whisper returned empty transcription")
             return None
