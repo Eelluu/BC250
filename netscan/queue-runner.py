@@ -464,6 +464,8 @@ if not WHISPER_MODEL:
     WHISPER_MODEL = next((p for p in WHISPER_MODEL_CANDIDATES if os.path.exists(p)),
                          "/opt/whisper.cpp/models/ggml-large-v3-turbo.bin")
 WHISPER_THREADS = 6
+# Native audio needs a model whose mmproj supports audio input; Qwen4 does not.
+NATIVE_AUDIO = os.environ.get("NATIVE_AUDIO", "0") == "1"
 
 # ─── Job scheduling constants ──────────────────────────────────────────────
 USEFUL_HOURS_START = int(os.environ.get('USEFUL_HOURS_START', '9'))
@@ -2470,21 +2472,26 @@ def _try_whisper_transcribe(wav_path, prompt=""):
     return None
 
 def transcribe_audio(audio_path, prompt=""):
-    """Process Discord voice message: native audio (Gemma 4) → whisper.cpp fallback.
-    Discord voice messages are OGG Opus — convert to WAV 16kHz first."""
+    """Process Discord voice message: whisper.cpp (native audio is opt-in).
+
+    Native audio (input_audio in the OpenAI payload) is off by default: the
+    Qwen4 server accepts the field, answers as if no audio had arrived ("falta
+    el contenido que quieres que resuma") and that non-empty reply used to win
+    over whisper, so every voice note was silently wrong. Set NATIVE_AUDIO=1
+    only for a model whose mmproj actually supports audio.
+    """
     wav_path = _convert_to_wav16k(audio_path)
     if not wav_path:
         return None
     try:
-        # 1. Try native audio first (Gemma 4 + llama.cpp with mmproj)
-        result = _try_native_audio(wav_path, prompt)
-        if result:
-            return result
-        # 2. Fallback to whisper.cpp
+        if NATIVE_AUDIO:
+            result = _try_native_audio(wav_path, prompt)
+            if result:
+                return result
         result = _try_whisper_transcribe(wav_path, prompt)
         if result:
             return result
-        log("  Both native audio and whisper failed")
+        log("  Audio transcription failed (whisper unavailable or empty output)")
         return None
     finally:
         if os.path.exists(wav_path):
