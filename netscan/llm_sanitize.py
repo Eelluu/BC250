@@ -14,6 +14,7 @@ Usage:
 
 import os
 import re
+import sys
 import json
 import urllib.request
 import urllib.parse
@@ -81,8 +82,10 @@ def call_llm(system_prompt: str, user_prompt: str, temperature: float = 0.3,
         # log is not defined here, using print
         # print(f"  [llm_util] LLM: {elapsed:.0f}s")
         return content
-    except Exception:
-        # print(f"  [llm_util] LLM failed: {ex}")
+    except Exception as ex:
+        # Swallowing this made every failed LLM call look like "the model
+        # answered nothing": jobs wrote empty reports with no clue why.
+        print(f"[llm_sanitize] call_llm failed: {type(ex).__name__}: {ex}", file=sys.stderr)
         return ""
 
 
