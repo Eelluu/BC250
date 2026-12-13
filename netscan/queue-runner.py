@@ -2719,9 +2719,13 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
             if interaction.user.id != DISCORD_OWNER_ID:
                 await interaction.response.send_message(t("approval.owner_approve"), ephemeral=True)
                 return
+            # Acknowledge before any file I/O: the 3 s interaction budget is not
+            # enough for writing the script and the registry on this box.
+            if not interaction.response.is_done():
+                await interaction.response.defer(ephemeral=False)
             info = _pending_scripts.get(script_name)
             if info is None:
-                await interaction.response.send_message(t("approval.processed_script"), ephemeral=True)
+                await interaction.followup.send(t("approval.processed_script"), ephemeral=True)
                 return
             skills_dir = Path("/opt/netscan/skills")
             try:
@@ -2738,7 +2742,7 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
                 _save_functions(registry)
             except Exception as e:
                 # Keep it pending so the owner can retry after fixing the cause
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     t("approval.script_approve_failed", err=e), ephemeral=True)
                 log(f"  Script approve ERROR: {script_name}: {e}")
                 return
@@ -2748,7 +2752,10 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
                 pending_path.unlink()
             for child in self.children:
                 child.disabled = True
-            await interaction.response.edit_message(view=self)
+            try:
+                await interaction.message.edit(view=self)
+            except Exception as e:
+                log(f"  Script approve: could not edit message view: {_exc_summary(e)}")
             await interaction.followup.send(
                 t("approval.script_approved", name=script_name, path=approved_path),
                 ephemeral=False
@@ -2758,22 +2765,38 @@ def _make_approval_view(script_name: str) -> discord.ui.View:
         @discord.ui.button(label=t("approval.btn_reject"), style=discord.ButtonStyle.danger,
                            custom_id=f"script_reject_{script_name}")
         async def reject_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-            if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message(t("approval.owner_reject"), ephemeral=True)
-                return
-            info = _pending_scripts.pop(script_name, None)
-            if info is None:
-                await interaction.response.send_message(t("approval.processed_script"), ephemeral=True)
-                return
-            pending_path = Path(info["path"])
-            if pending_path.exists():
-                pending_path.unlink()
-            for child in self.children:
-                child.disabled = True
-            await interaction.response.edit_message(view=self)
-            await interaction.followup.send(
-                t("approval.script_rejected", name=script_name), ephemeral=False)
-            log(f"  Script rejected via button: {script_name}")
+            log(f"  Script reject clicked: {script_name} by {interaction.user.id}")
+            try:
+                if interaction.user.id != DISCORD_OWNER_ID:
+                    await interaction.response.send_message(t("approval.owner_reject"), ephemeral=True)
+                    return
+                if not interaction.response.is_done():
+                    await interaction.response.defer(ephemeral=False)
+                info = _pending_scripts.pop(script_name, None)
+                if info is None:
+                    await interaction.followup.send(t("approval.processed_script"), ephemeral=True)
+                    return
+                pending_path = Path(info["path"])
+                if pending_path.exists():
+                    pending_path.unlink()
+                for child in self.children:
+                    child.disabled = True
+                try:
+                    await interaction.message.edit(view=self)
+                except Exception as e:
+                    log(f"  Script reject: could not edit message view: {_exc_summary(e)}")
+                await interaction.followup.send(
+                    t("approval.script_rejected", name=script_name), ephemeral=False)
+                log(f"  Script rejected via button: {script_name}")
+            except Exception as e:
+                log(f"  Script reject ERROR ({script_name}): {_exc_summary(e)}\n{traceback.format_exc()}")
+                try:
+                    if interaction.response.is_done():
+                        await interaction.followup.send(t("approval.internal_error"), ephemeral=True)
+                    else:
+                        await interaction.response.send_message(t("approval.internal_error"), ephemeral=True)
+                except Exception:
+                    pass
 
         @discord.ui.button(label=t("approval.btn_ask"), style=discord.ButtonStyle.secondary,
                            custom_id=f"script_ask_{script_name}")
