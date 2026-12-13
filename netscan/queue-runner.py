@@ -2041,6 +2041,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
             "    MANDATORY ROUTING: you DO have an image editor. If the user ATTACHES an image, REPLIES to an image, or refers to an image already sent in this thread and asks to change it, retouch it, add/remove objects or text, ALWAYS emit `EXEC: edit-image <instruction>`. NEVER answer that you cannot edit images: the pipeline edits pixels and reuses the last image as reference when no new file is attached. It takes several minutes; warn about it but do not avoid it for that reason.\n"
             "    If NO image is attached and the user asks for a new one, use `generate-image <prompt>`. Text inside the image (posters, signs): also `edit-image` or `generate-image`, with the text in quotes in the prompt.\n"
             "    UPSCALE: when the user asks to enlarge, improve resolution, 'escala', 'amplía', 'escalar', 'más resolución', 'upscale', 'make it bigger', emit `EXEC: upscale-image` (4x ESRGAN, reuses the attached/replied/last image). Do NOT use generate-image for that: it would invent a different picture.\n"
+            "    UPSCALE IS ONLY FOR SIZE: if the same request also asks to add, remove or change anything ('ponle un marco', 'y quítale el fondo', 'con texto'), use `EXEC: edit-image <instruction>` instead. Edited images are already upscaled 4x, so the user still gets resolution.\n"
             "    PROTOCOL: the ONLY valid format is `EXEC: <cmd>` on its own line. NEVER emit JSON tool calls in other formats ({\"action\": ..., \"action_input\": ..., \"dalle.*\", \"thought\": ...}): they do not exist here and are not executed.\n"
             "  FILES: ls [path], cat <file> (only inside /opt/netscan and /tmp), python3 /opt/netscan/..., bash /opt/netscan/...\n"
             "  SEARCH: python3 /opt/netscan/web_search.py \"<query>\" (local SearXNG, results already formatted), curl <url> (no writing to disk: -o/-O are blocked)\n"
@@ -2194,7 +2195,14 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                             else:
                                 media_res = edit_image(cmd.replace("edit-image", "").strip(), attachment_path, msg_obj, thread_channel)
                         elif media_tool == "upscale-image":
-                            if not attachment_path:
+                            # The model sometimes picks upscale for "amplía y
+                            # ponle un marco": if the user also asked for a
+                            # retouch, edit instead (the editor output is
+                            # already upscaled 4x).
+                            if _looks_like_edit(user_text) and not _looks_like_upscale(user_text):
+                                log("  upscale-image redirected to edit-image (retouch requested)")
+                                media_res = edit_image(user_text, attachment_path, msg_obj, thread_channel)
+                            elif not attachment_path:
                                 media_res = "🦞 No image provided for upscaling."
                             elif not allow_sd:
                                 media_res = "🦞 GPU busy — cannot upscale right now."
