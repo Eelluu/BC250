@@ -885,6 +885,20 @@ class DiscordBot(discord.Client):
         self._register_persistent_views()
         await self._sync_slash_commands()
 
+    async def on_interaction(self, interaction):
+        """Log every component click before/after dispatch.
+
+        Without this a click that reaches no handler looks identical to a click
+        that was never received: Discord only shows 'application did not
+        respond' and the bot log stays silent.
+        """
+        try:
+            if interaction.type is discord.InteractionType.component:
+                data = interaction.data or {}
+                log(f"  Discord: component click {data.get('custom_id', '?')}")
+        except Exception:
+            pass
+
     async def _sync_slash_commands(self):
         """Publish slash commands once per process.
 
@@ -2769,9 +2783,20 @@ def _send_approval_embed(channel, embed, view):
         # gives "application did not respond" after the 3 s interaction timeout.
         try:
             _discord_bot.add_view(view)
+            ids = ", ".join(str(i.custom_id) for i in view.walk_children() if i.custom_id)
+            log(f"  Discord: approval view registered [{ids}]")
         except Exception as e:
             log(f"  Discord: add_view failed: {_exc_summary(e)}")
         await channel.send(embed=embed, view=view)
+    try:
+        on_loop = asyncio.get_running_loop() is _discord_bot.loop
+    except RuntimeError:
+        on_loop = False
+    if on_loop:
+        # Called from an event-loop coroutine: waiting on the future here would
+        # block the loop that has to run it (15 s stall, then a bogus timeout).
+        _discord_bot.loop.create_task(send())
+        return True
     future = asyncio.run_coroutine_threadsafe(send(), _discord_bot.loop)
     try: return future.result(timeout=15)
     except Exception as e:
@@ -3104,9 +3129,12 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
             if interaction.user.id != DISCORD_OWNER_ID:
                 await interaction.response.send_message(t("approval.owner_approve"), ephemeral=True)
                 return
+            # Acknowledge within Discord's 3 s budget before any file I/O.
+            if not interaction.response.is_done():
+                await interaction.response.defer(ephemeral=False)
             info = _pending_edits.get(edit_id)
             if info is None:
-                await interaction.response.send_message(t("approval.processed_edit"), ephemeral=True)
+                await interaction.followup.send(t("approval.processed_edit"), ephemeral=True)
                 return
 
             filepath = info["filepath"]
@@ -3120,12 +3148,12 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
                         new_text = info["new_content"]
                         if old_text not in curr:
                             # Keep the pending edit so the owner can retry
-                            await interaction.response.send_message(
+                            await interaction.followup.send(
                                 t("approval.original_missing", path=filepath), ephemeral=True)
                             return
                         new_file = curr.replace(old_text, new_text, 1)
                     else:
-                        await interaction.response.send_message(
+                        await interaction.followup.send(
                             t("approval.file_gone", path=filepath), ephemeral=True)
                         return
                 else:
@@ -3138,7 +3166,7 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
                     f.write(new_file)
             except Exception as e:
                 # Keep the edit pending so the owner can retry
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     t("approval.edit_apply_error", err=e), ephemeral=True)
                 log(f"  Edit ERROR: {filepath} ({edit_id}): {e}")
                 return
@@ -3148,7 +3176,7 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
             _discard_pending_edit(edit_id)
             for child in self.children:
                 child.disabled = True
-            await interaction.response.edit_message(view=self)
+            await interaction.message.edit(view=self)
             await interaction.followup.send(
                 t("approval.edit_approved", path=filepath), ephemeral=False)
             log(f"  Edit approved: {filepath} ({edit_id})")
@@ -3156,20 +3184,39 @@ def _make_edit_view(edit_id: str) -> discord.ui.View:
         @discord.ui.button(label=t("approval.btn_reject_edit"), style=discord.ButtonStyle.danger,
                            custom_id=f"edit_reject_{edit_id}")
         async def reject_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-            if interaction.user.id != DISCORD_OWNER_ID:
-                await interaction.response.send_message(t("approval.owner_reject"), ephemeral=True)
-                return
-            info = _pending_edits.pop(edit_id, None)
-            if info is None:
-                await interaction.response.send_message(t("approval.processed_edit"), ephemeral=True)
-                return
-            _discard_pending_edit(edit_id)
-            for child in self.children:
-                child.disabled = True
-            await interaction.response.edit_message(view=self)
-            await interaction.followup.send(
-                t("approval.edit_rejected", path=info['filepath']), ephemeral=False)
-            log(f"  Edit rejected: {info['filepath']} ({edit_id})")
+            log(f"  Edit reject clicked: {edit_id} by {interaction.user.id}")
+            try:
+                if interaction.user.id != DISCORD_OWNER_ID:
+                    await interaction.response.send_message(t("approval.owner_reject"), ephemeral=True)
+                    return
+                # Acknowledge before any I/O so Discord never shows the 3 s timeout.
+                if not interaction.response.is_done():
+                    await interaction.response.defer(ephemeral=False)
+                info = _pending_edits.pop(edit_id, None)
+                if info is None:
+                    await interaction.followup.send(t("approval.processed_edit"), ephemeral=True)
+                    return
+                _discard_pending_edit(edit_id)
+                for child in self.children:
+                    child.disabled = True
+                try:
+                    await interaction.message.edit(view=self)
+                except Exception as e:
+                    log(f"  Edit reject: could not edit message view: {_exc_summary(e)}")
+                await interaction.followup.send(
+                    t("approval.edit_rejected", path=info['filepath']), ephemeral=False)
+                log(f"  Edit rejected: {info['filepath']} ({edit_id})")
+            except Exception as e:
+                log(f"  Edit reject ERROR ({edit_id}): {_exc_summary(e)}\n{traceback.format_exc()}")
+                try:
+                    if interaction.response.is_done():
+                        await interaction.followup.send(
+                            t("approval.internal_error"), ephemeral=True)
+                    else:
+                        await interaction.response.send_message(
+                            t("approval.internal_error"), ephemeral=True)
+                except Exception:
+                    pass
 
     return _EditView()
 
