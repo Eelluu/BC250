@@ -2089,6 +2089,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
             "    If NO image is attached and the user asks for a new one, use `generate-image <prompt>`. Text inside the image (posters, signs): also `edit-image` or `generate-image`, with the text in quotes in the prompt.\n"
             "    UPSCALE: when the user asks to enlarge, improve resolution, 'escala', 'amplía', 'escalar', 'más resolución', 'upscale', 'make it bigger', emit `EXEC: upscale-image` (4x ESRGAN, reuses the attached/replied/last image). Do NOT use generate-image for that: it would invent a different picture.\n"
             "    UPSCALE IS ONLY FOR SIZE: if the same request also asks to add, remove or change anything ('ponle un marco', 'y quítale el fondo', 'con texto'), use `EXEC: edit-image <instruction>` instead. Edited images are already upscaled 4x, so the user still gets resolution.\n"
+            "    EDIT INSTRUCTION: keep the user's own request in the instruction (their words), then add the detail you consider useful. Never replace what they asked for with a different action: 'amplía y ponle un marco' must keep the frame, not become a plain resize.\n"
             "    PROTOCOL: the ONLY valid format is `EXEC: <cmd>` on its own line. NEVER emit JSON tool calls in other formats ({\"action\": ..., \"action_input\": ..., \"dalle.*\", \"thought\": ...}): they do not exist here and are not executed.\n"
             "  FILES: ls [path], cat <file> (only inside /opt/netscan and /tmp), python3 /opt/netscan/..., bash /opt/netscan/...\n"
             "  SEARCH: python3 /opt/netscan/web_search.py \"<query>\" (local SearXNG, results already formatted), curl <url> (no writing to disk: -o/-O are blocked)\n"
@@ -2240,7 +2241,16 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
                             elif not attachment_path:
                                 media_res = t("media.no_reference")
                             else:
-                                media_res = edit_image(cmd.replace("edit-image", "").strip(), attachment_path, msg_obj, thread_channel)
+                                instr = cmd.replace("edit-image", "").strip()
+                                # Keep the user's own request in the instruction:
+                                # the model tends to rewrite it ("amplía y ponle
+                                # un marco" -> "escala 4x") and the retouch is lost.
+                                if user_text and _looks_like_edit(user_text):
+                                    low_instr = instr.lower()
+                                    if any(w in user_text.lower() and w not in low_instr
+                                           for w in _EDIT_WORDS):
+                                        instr = (user_text.strip() + ". " + instr).strip()
+                                media_res = edit_image(instr, attachment_path, msg_obj, thread_channel)
                         elif media_tool == "upscale-image":
                             # The model sometimes picks upscale for "amplía y
                             # ponle un marco": if the user also asked for a
