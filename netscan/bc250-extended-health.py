@@ -56,7 +56,7 @@ EXPECTED_DATA = {
     "city":          {"max_hours": 72, "pattern": "city/city-watch-*.json", "job": None},
     "ha-journal":    {"max_hours": 48, "pattern": "ha-journal/raw-ha-data.json", "job": None},
     "gpu":           {"max_hours": 48, "pattern": "gpu/gpu-*.csv", "job": "gpu-monitor"},
-    "market":        {"max_hours": 72, "pattern": "market/market-*.json", "job": "market-think"},
+    "market":        {"max_hours": 72, "pattern": "market/think/*.json", "job": "market-think"},
     # Think notes (should appear from queue-runner)
     "think/career":  {"max_hours": 72, "pattern": "think/note-career-*.json", "job": "career-scan"},
     "think/system":  {"max_hours": 72, "pattern": "think/note-system-*.json", "job": "system-think"},
