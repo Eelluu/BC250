@@ -450,7 +450,19 @@ def _find_model(directory, env_value, *candidates):
 VISION_TIMEOUT_S = 300  # 5 min for vision inference
 
 WHISPER_CLI = "/opt/whisper.cpp/build/bin/whisper-cli"
-WHISPER_MODEL = "/opt/whisper.cpp/models/ggml-large-v3-turbo.bin"
+# Prefer whichever model is actually installed: the installer used to build
+# whisper.cpp without downloading one, so voice notes failed silently.
+WHISPER_MODEL_CANDIDATES = (
+    "/opt/whisper.cpp/models/ggml-large-v3-turbo-q5_0.bin",
+    "/opt/whisper.cpp/models/ggml-large-v3-turbo.bin",
+    "/opt/whisper.cpp/models/ggml-medium.bin",
+    "/opt/whisper.cpp/models/ggml-small.bin",
+    "/opt/whisper.cpp/models/ggml-base.bin",
+)
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "")
+if not WHISPER_MODEL:
+    WHISPER_MODEL = next((p for p in WHISPER_MODEL_CANDIDATES if os.path.exists(p)),
+                         "/opt/whisper.cpp/models/ggml-large-v3-turbo.bin")
 WHISPER_THREADS = 6
 
 # ─── Job scheduling constants ──────────────────────────────────────────────

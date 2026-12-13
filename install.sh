@@ -2675,6 +2675,22 @@ EOF
         fi
     fi
 
+    # ── 5.7b Whisper model for voice notes (audio transcription) ──
+    # Building whisper.cpp does not download a model, so transcription was
+    # silently unavailable: queue-runner logs "Whisper not available".
+    if [[ -x /opt/whisper.cpp/build/bin/whisper-cli ]]; then
+        log_info ""
+        log_info "🎤 Whisper model for audio transcription — /opt/whisper.cpp/models"
+        if [[ ! -f /opt/whisper.cpp/models/ggml-large-v3-turbo-q5_0.bin ]]; then
+            if prompt_yn "Download Whisper large-v3-turbo (q5_0, ~550 MB)?" y; then
+                hf_download "ggerganov/whisper.cpp" "ggml-large-v3-turbo-q5_0.bin" \
+                    "/opt/whisper.cpp/models"
+            fi
+        else
+            log_ok "Whisper model already present"
+        fi
+    fi
+
     # ── 5.8 Auto-detect downloaded SD models → write to .env ──
     # Fill empty SD_* keys with the exact files present on disk (never
     # overwrite a path the user typed manually). Only runs when .env is being
