@@ -2095,7 +2095,7 @@ def chat_with_llm(user_text, allow_sd=True, attachment_path=None, thread_id=None
             "  SEARCH: python3 /opt/netscan/web_search.py \"<query>\" (local SearXNG, results already formatted), curl <url> (no writing to disk: -o/-O are blocked)\n"
             "  MEMORY: save-memory <k> <v>, forget-memory <k>, list-memory, add-lesson <text>, add-correction <wrong> -> <correct>\n"
             "  SKILLS: add-function <name> \"desc\" \"cmd\", remove-function <name>, list-functions\n"
-            "  SCRIPTS: propose-script \"summary\" \"why\" <code> — owner approves via Discord buttons\n"
+            "  SCRIPTS: propose-script \"summary\" \"why\" <code> — owner approves via Discord buttons. If the owner asks you to create/propose a script or tool, use this instead of pasting code in the chat; never dump long code blocks in a reply.\n"
             "  EDIT: edit-file <path> — propose file edits. Owner approves via Discord buttons.\n"
             "    Two formats:\n"
             "    • SEARCH/REPLACE (surgical):\n"
